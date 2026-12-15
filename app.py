@@ -68,7 +68,7 @@ def send_mail(to, subject, body, attachments):
 # ---------- 1. Auditor details ----------
 c1, c2 = st.columns(2)
 auditor = c1.text_input("Auditor name *", value=user["name"] if user else "", disabled=bool(user and user["name"]))
-email = c2.text_input("Auditor email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
+email = c2.text_input("Auditee email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
 audit_date = st.date_input("Audit date", dt.date.today())
 chosen = st.multiselect("Classes to audit", list(CLASSES), default=list(CLASSES))
 st.info("Tick a box **only if the document is present** in the course file. "
@@ -101,7 +101,7 @@ overall_comment = st.text_area("Overall comment (optional)")
 if st.button("📤 Submit audit & generate report", type="primary"):
     errs = []
     if not auditor.strip(): errs.append("Enter auditor name.")
-    if not EMAIL_RE.match(email.strip()): errs.append("Enter a valid auditor email.")
+    if not EMAIL_RE.match(email.strip()): errs.append("Enter a valid Auditee email.")
     if not records: errs.append("Select at least one class.")
     missing_cmt = [r["code"] for r in records if not all(r["ticks"]) and not r["remark"].strip()]
     if missing_cmt: errs.append("Comment required for: " + ", ".join(missing_cmt))
