@@ -12,6 +12,9 @@ from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table,
                                 TableStyle, Image, PageBreak)
 
 
+PENDING = "Absent - file not available (re-audit later)"
+
+
 def grade(p):
     return ("Excellent" if p >= 90 else "Good" if p >= 75
             else "Needs Improvement" if p >= 50 else "Critical")
@@ -21,22 +24,39 @@ def build_df(records, params):
     """records: list of dict(cls, code, course, faculty, ticks[list[bool]], remark)"""
     rows = []
     for r in records:
+        if r.get("status") == PENDING:           # file not available -> not scored
+            rows.append({"Class": r["cls"], "Code": r["code"], "Course": r["course"],
+                         "Faculty": r["faculty"], "Auditee": r["status"], "Done": 0,
+                         "Total": len(params), "Score %": float("nan"),
+                         "Missing": "File not available - re-audit required",
+                         "Remark": r["remark"].strip(), **{p: "-" for p in params}})
+            continue
         done = sum(r["ticks"])
         rows.append({
             "Class": r["cls"], "Code": r["code"], "Course": r["course"],
-            "Faculty": r["faculty"], "Done": done, "Total": len(params),
+            "Faculty": r["faculty"], "Auditee": r.get("status", "Present"),
+            "Done": done, "Total": len(params),
             "Score %": round(100 * done / len(params), 1),
             "Missing": "; ".join(p for p, t in zip(params, r["ticks"]) if not t),
             "Remark": r["remark"].strip(),
             **{p: ("✔" if t else "✘") for p, t in zip(params, r["ticks"])},
         })
     df = pd.DataFrame(rows)
-    df["Grade"] = df["Score %"].apply(grade)
+    df["Grade"] = [("Re-audit pending" if s != s else grade(s)) for s in df["Score %"]]
     return df
 
 
 def analyse(df, params):
-    a = {"overall": round(df["Score %"].mean(), 1), "courses": len(df)}
+    pend = df[df["Grade"] == "Re-audit pending"]
+    absent = int((df["Auditee"] != "Present").sum())
+    df = df[df["Grade"] != "Re-audit pending"]
+    a = {"overall": round(df["Score %"].mean(), 1) if len(df) else 0.0,
+         "courses": len(df), "pending": len(pend), "absent": absent}
+    if df.empty:
+        a.update(by_class=pd.Series(dtype=float), by_faculty=pd.Series(dtype=float),
+                 by_param=pd.Series(dtype=float), grades=pd.Series(dtype=int), full=0,
+                 insights=["No course file could be scored; all need a re-audit."])
+        return a
     a["by_class"] = df.groupby("Class")["Score %"].mean().round(1)
     a["by_faculty"] = df.groupby("Faculty")["Score %"].mean().round(1).sort_values()
     a["by_param"] = pd.Series(
@@ -54,6 +74,10 @@ def analyse(df, params):
     if len(low):
         ins.append("Critical files (<50%): " + ", ".join(
             f"{r.Code} ({r.Faculty})" for r in low.itertuples()) + ".")
+    if absent:
+        ins.append(f"Auditee (faculty) not present for {absent} course(s); "
+                   f"{len(pend)} file(s) were not available and need a re-audit"
+                   + (": " + ", ".join(f"{x.Code} ({x.Faculty})" for x in pend.itertuples()) if len(pend) else "") + ".")
     ins.append("Recommended action: faculty with missing items should submit them "
                "to the Academic Coordinator before the next review.")
     a["insights"] = ins
@@ -84,21 +108,24 @@ def make_pdf(meta, df, a, params, overall_comment):
             f"<b>Date:</b> {meta['date']}"),
           P(f"<b>Auditor:</b> {meta['auditor']} ({meta['email']})"), Spacer(1, 8),
           P("1. Summary", "Heading3"),
-          tbl([["Overall score", "Files audited", "Grade", "100% complete"],
-               [f"{a['overall']}%", a["courses"], grade(a["overall"]), a["full"]]]),
+          tbl([["Overall score", "Files audited", "Grade", "100% complete", "Re-audit pending"],
+               [f"{a['overall']}%", a["courses"], grade(a["overall"]), a["full"], a["pending"]]]),
           Spacer(1, 6), P("2. Analysis", "Heading3")]
     el += [P("• " + i) for i in a["insights"]]
     el += [Spacer(1, 6),
-           _chart(a["by_class"], "Average score by class", horizontal=False, fig_w=5),
+           *([_chart(a["by_class"], "Average score by class", horizontal=False, fig_w=5),
            _chart(a["by_param"], "% of course files containing each document", "#2E8B57"),
-           _chart(a["by_faculty"], "Average score by faculty", "#C97B1A"), PageBreak(),
+           _chart(a["by_faculty"], "Average score by faculty", "#C97B1A")] if len(a["by_class"]) else []), PageBreak(),
            P("3. Course-wise Findings", "Heading3")]
     rows = [["Class", "Course", "Faculty", "Score", "Missing items / Remark"]]
     for _, r in df.sort_values(["Class", "Score %"]).iterrows():
         txt = (f"<b>Missing:</b> {r['Missing'] or '—'}" +
                (f"<br/><b>Remark:</b> {r['Remark']}" if r["Remark"] else ""))
+        sc = "Pending" if r["Score %"] != r["Score %"] else f"{r['Score %']}%"
+        if r["Auditee"] != "Present":
+            txt = f"<b>Auditee:</b> {r['Auditee']}<br/>" + txt
         rows.append([r["Class"], P(f"{r['Code']} {r['Course']}", small),
-                     P(r["Faculty"], small), f"{r['Score %']}%", P(txt, small)])
+                     P(r["Faculty"], small), sc, P(txt, small)])
     el += [tbl(rows, [1.5*cm, 4.5*cm, 3*cm, 1.4*cm, 7.6*cm]), Spacer(1, 8),
            P("4. Auditor's Overall Comment", "Heading3"),
            P(overall_comment.strip() or "—"), Spacer(1, 20),
