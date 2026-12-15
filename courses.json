@@ -1,0 +1,173 @@
+{
+ "parameters": [
+  "Institute Vision and Mission",
+  "SDG, WK",
+  "PO, PSO",
+  "Institute & Department Academic Calendar",
+  "Teaching Portfolio",
+  "Course Curriculum, CO",
+  "Competencies and Performance Indicators",
+  "CO–PO Mapping",
+  "CO Levels and Targets",
+  "Class Time Table",
+  "Faculty Time Table",
+  "Roll Call List",
+  "Teaching Plan (Lectures, Tutorials)",
+  "Teaching Plan (Practical)",
+  "Laboratory Rubrics,Lab Manual(up to Exp no 4)",
+  "ISE Documents (Notice and Rubrics)"
+ ],
+ "classes": {
+  "B.Tech": [
+   {
+    "code": "1ADPE411",
+    "name": "Introduction to Large Language Models (Professional Elective – V, MOOC)",
+    "faculty": "Ms. Tejswini S. Danwadkar"
+   },
+   {
+    "code": "1ADPE412",
+    "name": "Programming in Java (Professional Elective – V, MOOC)",
+    "faculty": "Mr. Gaurav Ashok Ghodake"
+   },
+   {
+    "code": "1ADPE413",
+    "name": "Blockchain and its Applications (Professional Elective – V, MOOC)",
+    "faculty": "Mrs. Priyanka Sushant Patil"
+   },
+   {
+    "code": "1ADPE414",
+    "name": "Augmented Reality and Virtual Reality (Professional Elective – V, MOOC)",
+    "faculty": "Mr. Akshay K. Mane"
+   },
+   {
+    "code": "1ADAI415",
+    "name": "Minor Project",
+    "faculty": "Mr. Akshay K. Mane"
+   },
+   {
+    "code": "1ADEL416",
+    "name": "Internship",
+    "faculty": "Mr. Akshay K. Mane"
+   }
+  ],
+  "TY": [
+   {
+    "code": "1ADPC312",
+    "name": "Computer Vision",
+    "faculty": "Ms. Tejswini S. Danwadkar"
+   },
+   {
+    "code": "1ADVS313",
+    "name": "Cloud Computing",
+    "faculty": "Mrs. Smita Pavan Nalavade"
+   },
+   {
+    "code": "1ADPC314",
+    "name": "Deep Learning",
+    "faculty": "Mrs. Amruta P. Awati"
+   },
+   {
+    "code": "1ADPE316",
+    "name": "Intelligent Precision Agriculture (Professional Elective – III)",
+    "faculty": "Mr. Vikas N. Honmane"
+   },
+   {
+    "code": "1ADPE317",
+    "name": "AI in Robotics (Professional Elective – III)",
+    "faculty": "Miss. Sonali Satish Malame"
+   },
+   {
+    "code": "1ADPE318",
+    "name": "Advanced Databases (Professional Elective – III)",
+    "faculty": "Ms. Snehal V. Zargad"
+   },
+   {
+    "code": "1ADAI319",
+    "name": "Minor Course – 3: Information Retrieval",
+    "faculty": "Mrs. Smita Pavan Nalavade"
+   },
+   {
+    "code": "1ADEL320",
+    "name": "Mini Project",
+    "faculty": "Miss. Sonali Satish Malame"
+   },
+   {
+    "code": "1ADCC321",
+    "name": "Aptitude and Reasoning Part – IV",
+    "faculty": "Mr. Vikas N. Honmane"
+   }
+  ],
+  "SY": [
+   {
+    "code": "2ADPC212",
+    "name": "Discrete Mathematics and Theory of Computations",
+    "faculty": "Dr. Shabanam Khalid Shikalgar"
+   },
+   {
+    "code": "2ADPC213",
+    "name": "Database Management Systems",
+    "faculty": "Ms. Snehal V. Zargad"
+   },
+   {
+    "code": "2ADPE214",
+    "name": "Responsible Artificial Intelligence (Professional Elective – I)",
+    "faculty": "Mrs. Prajakta Satyavijay Dabade"
+   },
+   {
+    "code": "2ADPE215",
+    "name": "Data Analytics (Professional Elective – I)",
+    "faculty": "Mrs. Amruta P. Awati"
+   },
+   {
+    "code": "2ADPE216",
+    "name": "AI for Sustainable Development (Professional Elective – I)",
+    "faculty": "Mr. Gaurav Ashok Ghodake"
+   },
+   {
+    "code": "2ADAI217",
+    "name": "Multidisciplinary Minor – I: Foundations of Artificial Intelligence",
+    "faculty": "Mrs. Priyanka P. Suryawanshi"
+   },
+   {
+    "code": "2ADPC218",
+    "name": "Java Programming",
+    "faculty": "Dr. Asma A. Shaikh"
+   },
+   {
+    "code": "3ILOE2XX",
+    "name": "Open Elective – I",
+    "faculty": "Mr. Akshay K. Mane"
+   },
+   {
+    "code": "3ILOE2XX",
+    "name": "Open Elective – I",
+    "faculty": "Ms. Snehal V. Zargad"
+   },
+   {
+    "code": "2ADHS219",
+    "name": "Indian Constitution",
+    "faculty": "Mr. Vikas N. Honmane"
+   },
+   {
+    "code": "2ADHS220",
+    "name": "Environmental Studies (Interdepartmental)",
+    "faculty": "Mrs. R. C. Divekar"
+   },
+   {
+    "code": "2ADRM221",
+    "name": "Research Methodology",
+    "faculty": "Dr. Shabanam Khalid Shikalgar"
+   },
+   {
+    "code": "2ADEL222",
+    "name": "Innovation and Product Development",
+    "faculty": "Mrs. Priyanka Chetan Patil"
+   },
+   {
+    "code": "2ADCC223",
+    "name": "Aptitude and Reasoning – II",
+    "faculty": "Mr. Gaurav Ashok Ghodake"
+   }
+  ]
+ }
+}
