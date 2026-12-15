@@ -1,11 +1,11 @@
 """Departmental Course File Audit – Streamlit app."""
-import json, re, smtplib, datetime as dt
+import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
 from report import build_df, analyse, make_pdf, make_xlsx, grade
 
-DATA = json.load(open(Path(__file__).parent / "courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent / "data" / "courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
@@ -19,6 +19,34 @@ EMAIL_RE = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
 st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
 st.title("📋 Course File Audit")
 st.caption(f"{META['institute']} · Dept. of {META['dept']} · AY {META['ay']}")
+
+
+# ---------- 0. Login (users are defined in Streamlit Secrets, passwords stored hashed) ----------
+def hash_pw(pw):
+    salt = str(CFG.get("PASSWORD_SALT", "change-me")).encode()
+    return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000).hex()
+
+USERS = CFG.get("users", {})
+user = None
+if USERS:
+    if "user" not in st.session_state:
+        st.subheader("🔐 Auditor login")
+        u = st.text_input("Username").strip().lower()
+        p = st.text_input("Password", type="password")
+        if st.button("Login", type="primary"):
+            rec = USERS.get(u)
+            if rec and hmac.compare_digest(hash_pw(p), str(rec["password_hash"])):
+                st.session_state.user = {"name": rec.get("name", ""), "email": rec.get("email", ""), "login": u}
+                st.rerun()
+            st.error("Invalid username or password.")
+        st.stop()
+    user = st.session_state.user
+    st.sidebar.write(f"👤 {user['name'] or user['login']}")
+    if st.sidebar.button("Logout"):
+        del st.session_state.user
+        st.rerun()
+else:
+    st.warning("Login is not configured – anyone with the link can use this app.")
 
 
 def send_mail(to, subject, body, attachments):
@@ -39,8 +67,8 @@ def send_mail(to, subject, body, attachments):
 
 # ---------- 1. Auditor details ----------
 c1, c2 = st.columns(2)
-auditor = c1.text_input("Auditor name *")
-email = c2.text_input("Auditor email *")
+auditor = c1.text_input("Auditor name *", value=user["name"] if user else "", disabled=bool(user and user["name"]))
+email = c2.text_input("Auditor email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
 audit_date = st.date_input("Audit date", dt.date.today())
 chosen = st.multiselect("Classes to audit", list(CLASSES), default=list(CLASSES))
 st.info("Tick a box **only if the document is present** in the course file. "
