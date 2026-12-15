@@ -3,9 +3,10 @@ import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
-from report import build_df, analyse, make_pdf, make_xlsx, grade, PENDING
+from storage import get_store
+from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
-DATA = json.load(open(Path(__file__).parent / "courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent /"courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
@@ -15,13 +16,14 @@ META = {"institute": CFG.get("INSTITUTE", "Annasaheb Dange College of Engineerin
         "dept": CFG.get("DEPARTMENT", "Artificial Intelligence and Data Science"),
         "ay": CFG.get("ACADEMIC_YEAR", "2026-27")}
 EMAIL_RE = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
 st.title("📋 Course File Audit")
 st.caption(f"{META['institute']} · Dept. of {META['dept']} · AY {META['ay']}")
 
 
-# ---------- 0. Login (users are defined in Streamlit Secrets, passwords stored hashed) ----------
+# ---------- Login (users are defined in Streamlit Secrets, passwords stored hashed) ----------
 def hash_pw(pw):
     salt = str(CFG.get("PASSWORD_SALT", "change-me")).encode()
     return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000).hex()
@@ -49,6 +51,7 @@ else:
     st.warning("Login is not configured – anyone with the link can use this app.")
 
 
+# ---------- helpers ----------
 def send_mail(to, subject, body, attachments):
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = CFG["SMTP_USER"], ", ".join(to), subject
@@ -65,12 +68,125 @@ def send_mail(to, subject, body, attachments):
         s.login(CFG["SMTP_USER"], CFG["SMTP_PASSWORD"]); s.send_message(msg)
 
 
+def try_email(recipients, subject, body, attachments):
+    try:
+        if not CFG.get("SMTP_USER"):
+            raise RuntimeError("SMTP secrets not configured")
+        send_mail(recipients, subject, body, attachments)
+        st.success("Report emailed to: " + ", ".join(recipients))
+    except Exception as e:
+        st.warning(f"Email could not be sent ({e}). Use the download buttons below.")
+
+
+def mail_body(heading, meta, a):
+    return (f"{heading} – {meta['dept']} (AY {meta['ay']})\nAuditor(s): {meta['auditor']} | "
+            f"Date: {meta['date']}\n\nSUMMARY\nOverall score: {a['overall']}% ({grade(a['overall'])}) "
+            f"across {a['courses']} files; re-audit pending: {a['pending']}\n\nANALYSIS\n"
+            + "\n".join("• " + i for i in a["insights"]) + "\n\nFull report (PDF) and data attached.")
+
+
+def show_report(df, a, downloads):
+    st.subheader("Summary")
+    m = st.columns(5)
+    m[0].metric("Overall score", f"{a['overall']}%"); m[1].metric("Files audited", a["courses"])
+    m[2].metric("Grade", grade(a["overall"])); m[3].metric("100% complete", a["full"])
+    m[4].metric("Re-audit pending", a["pending"])
+    st.subheader("Course-wise summary")
+    st.dataframe(df[["Auditor", "Class", "Code", "Course", "Faculty", "Auditee", "Score %", "Grade"]],
+                 width="stretch", hide_index=True)
+    st.subheader("Analysis")
+    for i in a["insights"]: st.write("• " + i)
+    if len(a["by_class"]):
+        g1, g2 = st.columns(2)
+        g1.caption("Average score by class (%)"); g1.bar_chart(a["by_class"])
+        g2.caption("% of files containing each document"); g2.bar_chart(a["by_param"])
+    st.dataframe(df[["Class", "Code", "Faculty", "Missing", "Remark"]], width="stretch", hide_index=True)
+    cols = st.columns(len(downloads))
+    for c, (label, data, name, mime) in zip(cols, downloads):
+        c.download_button(label, data, name, mime, on_click="ignore")
+
+
+# ---------- Consolidated report (all auditors together) ----------
+def load_all(store):
+    return [json.loads(store.read(p)) for p in store.list(META["ay"])]    # oldest -> newest
+
+
+def build_consolidated(datas):
+    records, metas, comments = merge_submissions(datas, list(CLASSES))
+    emails = list(dict.fromkeys(m["email"] for m in metas))
+    meta = {**META, "auditor": ", ".join(dict.fromkeys(m["auditor"] for m in metas)),
+            "email": ", ".join(emails), "date": dt.date.today().strftime("%d/%m/%Y")}
+    df = build_df(records, PARAMS); a = analyse(df, PARAMS)
+    pdf, xlsx = make_pdf(meta, df, a, PARAMS, "\n".join(comments)), make_xlsx(df, a)
+    return meta, df, a, pdf, xlsx, f"Consolidated_Audit_{dt.date.today():%Y%m%d}", emails
+
+
+def email_consolidated(meta, a, pdf, xlsx, stem, emails):
+    rcpt = emails + ([CFG["HOD_EMAIL"]] if CFG.get("HOD_EMAIL") else [])
+    try_email(rcpt, f"Consolidated Course File Audit Report – {meta['date']}",
+              mail_body("Consolidated Course File Audit", meta, a),
+              [(stem + ".pdf", pdf, "application/pdf"), (stem + ".xlsx", xlsx, XLSX)])
+
+
+def auto_consolidate(store, js, stem):
+    """Save this audit; when every class has been audited, build + email the combined report."""
+    try:
+        store.save(f"{META['ay']}/{dt.datetime.now():%Y%m%d_%H%M%S}_{stem}.json", js)
+        datas = load_all(store)
+        done = {r["cls"] for d in datas for r in d["records"]}
+        missing = [c for c in CLASSES if c not in done]
+        if missing:
+            st.info("✅ Your audit is saved. Still waiting for: " + ", ".join(missing) +
+                    ". The combined report is emailed automatically once every class is audited.")
+        else:
+            meta, df, a, pdf, xlsx, cstem, emails = build_consolidated(datas)
+            email_consolidated(meta, a, pdf, xlsx, cstem, emails)
+            st.success("🎉 All classes are audited – the consolidated report was generated and sent "
+                       "to the HOD and all auditors automatically.")
+    except Exception as e:
+        st.warning(f"Could not save to shared storage ({e}). Send your .json file to the HOD instead.")
+
+
+def consolidated():
+    st.header("📚 Consolidated report – all auditors")
+    pw = CFG.get("ADMIN_PASSWORD")
+    if pw and not hmac.compare_digest(st.text_input("HOD / coordinator password", type="password"), str(pw)):
+        st.info("Enter the HOD / coordinator password to continue."); return
+    store = get_store(CFG)
+    if store:
+        try: datas = load_all(store)
+        except Exception as e: st.error(f"Could not read saved audits: {e}"); return
+        if not datas: st.info("No audits have been submitted yet."); return
+    else:
+        st.write("Shared storage is not configured, so upload the **.json files** each auditor received by email.")
+        files = st.file_uploader("Audit data files (.json)", type="json", accept_multiple_files=True)
+        if not files: return
+        datas = []
+        for f in files:
+            try: datas.append(json.load(f))
+            except Exception: st.error(f"{f.name} is not a valid audit data file."); return
+    status = []
+    for c in CLASSES:
+        who = [d["meta"] for d in datas if any(r["cls"] == c for r in d["records"])]
+        status.append({"Class": c, "Status": f"✅ {who[-1]['auditor']} ({who[-1]['date']})" if who else "⏳ Not yet audited"})
+    st.table(status)
+    do_mail = st.checkbox("Email the consolidated report to the HOD and all auditors", value=True)
+    if not st.button("Generate consolidated report", type="primary"): return
+    meta, df, a, pdf, xlsx, stem, emails = build_consolidated(datas)
+    if do_mail: email_consolidated(meta, a, pdf, xlsx, stem, emails)
+    show_report(df, a, [("⬇ PDF report", pdf, stem + ".pdf", "application/pdf"),
+                        ("⬇ Excel data", xlsx, stem + ".xlsx", XLSX)])
+
+
+if st.sidebar.radio("Menu", ["New audit", "Consolidated report"]) == "Consolidated report":
+    consolidated(); st.stop()
+
 # ---------- 1. Auditor details ----------
 c1, c2 = st.columns(2)
 auditor = c1.text_input("Auditor name *", value=user["name"] if user else "", disabled=bool(user and user["name"]))
 email = c2.text_input("Auditor email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
 audit_date = st.date_input("Audit date", dt.date.today())
-chosen = st.multiselect("Classes to audit", list(CLASSES), default=list(CLASSES))
+chosen = st.multiselect("Classes you are auditing", list(CLASSES))
 st.info("Tick a box **only if the document is present** in the course file. "
         "Leave it unticked if missing and write a comment for that course.")
 
@@ -87,9 +203,8 @@ for tab, cls in zip(tabs, chosen):
                                   key=f"{k}|status", horizontal=True)
                 if status == PENDING:
                     note = st.text_area("Reason / when will the faculty be available?", key=f"{k}|rem")
-                    records.append(dict(cls=cls, code=c["code"], course=c["name"],
-                                        faculty=c["faculty"], ticks=[False] * len(PARAMS),
-                                        remark=note, status=status))
+                    records.append(dict(cls=cls, code=c["code"], course=c["name"], faculty=c["faculty"],
+                                        ticks=[False] * len(PARAMS), remark=note, status=status))
                     continue
                 def tick_all(k=k):
                     for i in range(len(PARAMS)):
@@ -101,8 +216,8 @@ for tab, cls in zip(tabs, chosen):
                 if not all(ticks):
                     remark = st.text_area("Comment on missing items *", key=f"{k}|rem",
                                           placeholder="e.g. CO–PO mapping not signed; lab manual pending")
-                records.append(dict(cls=cls, code=c["code"], course=c["name"],
-                                    faculty=c["faculty"], ticks=ticks, remark=remark, status=status))
+                records.append(dict(cls=cls, code=c["code"], course=c["name"], faculty=c["faculty"],
+                                    ticks=ticks, remark=remark, status=status))
 
 overall_comment = st.text_area("Overall comment (optional)")
 
@@ -119,43 +234,23 @@ if st.button("📤 Submit audit & generate report", type="primary"):
         for e in errs: st.error(e)
         st.stop()
 
+    for r in records: r["auditor"] = auditor.strip()
     meta = {**META, "auditor": auditor.strip(), "email": email.strip(),
             "date": audit_date.strftime("%d/%m/%Y")}
-    df = build_df(records, PARAMS)
-    a = analyse(df, PARAMS)
+    df = build_df(records, PARAMS); a = analyse(df, PARAMS)
     pdf, xlsx = make_pdf(meta, df, a, PARAMS, overall_comment), make_xlsx(df, a)
-    safe_name = re.sub(r"\W+", "_", auditor.strip())      # (no backslash inside f-string: py<3.12)
+    safe_name = re.sub(r"[^A-Za-z0-9]+", "_", auditor.strip()) or "auditor"      # (no backslash inside f-string: py<3.12)
     stem = f"Audit_{safe_name}_{audit_date:%Y%m%d}"
+    js = json.dumps({"meta": meta, "records": records, "overall_comment": overall_comment},
+                    indent=1, ensure_ascii=False).encode("utf-8")   # used for the consolidated report
 
-    out = Path("submissions"); out.mkdir(exist_ok=True)       # local copy (see README)
-    (out / f"{stem}.json").write_text(json.dumps(
-        {"meta": meta, "records": records, "overall_comment": overall_comment}, indent=1))
-
-    body = (f"Course File Audit – {META['dept']} (AY {META['ay']})\n"
-            f"Auditor: {auditor} | Date: {meta['date']}\n\nSUMMARY\n"
-            f"Overall score: {a['overall']}% ({grade(a['overall'])}) across {a['courses']} files\n\n"
-            "ANALYSIS\n" + "\n".join("• " + i for i in a["insights"]) +
-            "\n\nFull report (PDF) and data (Excel) attached.")
     recipients = [email.strip()] + ([CFG["HOD_EMAIL"]] if CFG.get("HOD_EMAIL") else [])
-    try:
-        if not CFG.get("SMTP_USER"):
-            raise RuntimeError("SMTP secrets not configured")
-        send_mail(recipients, f"Course File Audit Report – {auditor} – {meta['date']}", body,
-                  [(stem + ".pdf", pdf, "application/pdf"),
-                   (stem + ".xlsx", xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")])
-        st.success("Report emailed to: " + ", ".join(recipients))
-    except Exception as e:
-        st.warning(f"Email could not be sent ({e}). Use the download buttons below.")
-
-    st.subheader("Summary")
-    m = st.columns(5); m[4].metric("Re-audit pending", a["pending"])
-    m[0].metric("Overall score", f"{a['overall']}%"); m[1].metric("Files audited", a["courses"])
-    m[2].metric("Grade", grade(a["overall"])); m[3].metric("100% complete", a["full"])
-    for i in a["insights"]: st.write("• " + i)
-    g1, g2 = st.columns(2)
-    g1.bar_chart(a["by_class"]); g2.bar_chart(a["by_param"])
-    st.dataframe(df[["Class", "Code", "Course", "Faculty", "Auditee", "Score %", "Grade", "Missing", "Remark"]],
-                 width="stretch")
-    d1, d2 = st.columns(2)
-    d1.download_button("⬇ PDF report", pdf, stem + ".pdf", "application/pdf")
-    d2.download_button("⬇ Excel data", xlsx, stem + ".xlsx")
+    try_email(recipients, f"Course File Audit Report – {auditor} – {meta['date']}",
+              mail_body("Course File Audit", meta, a),
+              [(stem + ".pdf", pdf, "application/pdf"), (stem + ".xlsx", xlsx, XLSX),
+               (stem + ".json", js, "application/json")])
+    store = get_store(CFG)
+    if store: auto_consolidate(store, js, stem)
+    show_report(df, a, [("⬇ PDF report", pdf, stem + ".pdf", "application/pdf"),
+                        ("⬇ Excel data", xlsx, stem + ".xlsx", XLSX),
+                        ("⬇ Audit data (.json)", js, stem + ".json", "application/json")])
