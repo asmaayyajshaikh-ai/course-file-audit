@@ -3,9 +3,9 @@ import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
-from report import build_df, analyse, make_pdf, make_xlsx, grade
+from report import build_df, analyse, make_pdf, make_xlsx, grade, PENDING
 
-DATA = json.load(open(Path(__file__).parent /"courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent / "data" / "courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
@@ -68,7 +68,7 @@ def send_mail(to, subject, body, attachments):
 # ---------- 1. Auditor details ----------
 c1, c2 = st.columns(2)
 auditor = c1.text_input("Auditor name *", value=user["name"] if user else "", disabled=bool(user and user["name"]))
-email = c2.text_input("Auditee email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
+email = c2.text_input("Auditor email *", value=user["email"] if user else "", disabled=bool(user and user["email"]))
 audit_date = st.date_input("Audit date", dt.date.today())
 chosen = st.multiselect("Classes to audit", list(CLASSES), default=list(CLASSES))
 st.info("Tick a box **only if the document is present** in the course file. "
@@ -82,6 +82,15 @@ for tab, cls in zip(tabs, chosen):
         for n, c in enumerate(CLASSES[cls]):
             k = f"{cls}|{n}"          # row number: course codes can repeat (open electives)
             with st.expander(f"{c['code']} – {c['name']}  ·  👤 {c['faculty']}"):
+                status = st.radio("Auditee (faculty) status",
+                                  ["Present", "Absent - file audited anyway", PENDING],
+                                  key=f"{k}|status", horizontal=True)
+                if status == PENDING:
+                    note = st.text_area("Reason / when will the faculty be available?", key=f"{k}|rem")
+                    records.append(dict(cls=cls, code=c["code"], course=c["name"],
+                                        faculty=c["faculty"], ticks=[False] * len(PARAMS),
+                                        remark=note, status=status))
+                    continue
                 def tick_all(k=k):
                     for i in range(len(PARAMS)):
                         st.session_state[f"{k}|{i}"] = st.session_state[f"{k}|all"]
@@ -93,7 +102,7 @@ for tab, cls in zip(tabs, chosen):
                     remark = st.text_area("Comment on missing items *", key=f"{k}|rem",
                                           placeholder="e.g. CO–PO mapping not signed; lab manual pending")
                 records.append(dict(cls=cls, code=c["code"], course=c["name"],
-                                    faculty=c["faculty"], ticks=ticks, remark=remark))
+                                    faculty=c["faculty"], ticks=ticks, remark=remark, status=status))
 
 overall_comment = st.text_area("Overall comment (optional)")
 
@@ -101,9 +110,10 @@ overall_comment = st.text_area("Overall comment (optional)")
 if st.button("📤 Submit audit & generate report", type="primary"):
     errs = []
     if not auditor.strip(): errs.append("Enter auditor name.")
-    if not EMAIL_RE.match(email.strip()): errs.append("Enter a valid Auditee email.")
+    if not EMAIL_RE.match(email.strip()): errs.append("Enter a valid auditor email.")
     if not records: errs.append("Select at least one class.")
-    missing_cmt = [r["code"] for r in records if not all(r["ticks"]) and not r["remark"].strip()]
+    missing_cmt = [r["code"] for r in records if r["status"] != PENDING
+                   and not all(r["ticks"]) and not r["remark"].strip()]
     if missing_cmt: errs.append("Comment required for: " + ", ".join(missing_cmt))
     if errs:
         for e in errs: st.error(e)
@@ -138,13 +148,13 @@ if st.button("📤 Submit audit & generate report", type="primary"):
         st.warning(f"Email could not be sent ({e}). Use the download buttons below.")
 
     st.subheader("Summary")
-    m = st.columns(4)
+    m = st.columns(5); m[4].metric("Re-audit pending", a["pending"])
     m[0].metric("Overall score", f"{a['overall']}%"); m[1].metric("Files audited", a["courses"])
     m[2].metric("Grade", grade(a["overall"])); m[3].metric("100% complete", a["full"])
     for i in a["insights"]: st.write("• " + i)
     g1, g2 = st.columns(2)
     g1.bar_chart(a["by_class"]); g2.bar_chart(a["by_param"])
-    st.dataframe(df[["Class", "Code", "Course", "Faculty", "Score %", "Grade", "Missing", "Remark"]],
+    st.dataframe(df[["Class", "Code", "Course", "Faculty", "Auditee", "Score %", "Grade", "Missing", "Remark"]],
                  width="stretch")
     d1, d2 = st.columns(2)
     d1.download_button("⬇ PDF report", pdf, stem + ".pdf", "application/pdf")
