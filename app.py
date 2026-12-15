@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit as st
 from report import build_df, analyse, make_pdf, make_xlsx, grade, PENDING
 
-DATA = json.load(open(Path(__file__).parent / "data" / "courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent / "courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
