@@ -4,7 +4,7 @@ from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
 import ise
-from storage import get_store
+from storage import get_store, diagnose
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
 DATA = json.load(open(Path(__file__).parent /"courses.json", encoding="utf-8"))
@@ -190,6 +190,8 @@ ISE_TARGET = float(CFG["ISE_TOTAL_MARKS"]) if CFG.get("ISE_TOTAL_MARKS") else No
 menu = (["ISE planning"] if role == "faculty" else
         ["New audit", "Consolidated report", "ISE audit"] + (["ISE planning"] if role == "all" else []))
 page = st.sidebar.radio("Menu", menu)
+if role != "faculty" and st.sidebar.button("🔧 Test storage connection"):
+    for line in diagnose(CFG): st.sidebar.write(line)
 if page == "ISE planning":
     ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
 if page == "ISE audit":
