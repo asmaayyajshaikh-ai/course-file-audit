@@ -2,6 +2,7 @@
 import io, json, datetime as dt
 import pandas as pd
 import streamlit as st
+from docs import make_notice, make_rubric
 
 BLOOMS = ["L1 Remember", "L2 Understand", "L3 Apply", "L4 Analyze", "L5 Evaluate", "L6 Create"]
 # Number of ISE activities required per class (edit here if the rule changes)
@@ -29,63 +30,85 @@ def load_all(_store, ay):
 
 
 # ------------------------------------------------------------------ faculty page
-def planning_page(store, ay, classes, co_count=6, target=None):
+def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
     st.header("📝 ISE planning")
     if store is None:
         st.error("Shared storage is not configured. Ask the administrator to add GITHUB_TOKEN and "
                  "GITHUB_DATA_REPO in the app's Secrets."); return
+    meta = meta or {}
     cls = st.selectbox("Class", list(classes))
     labels = [f"{c['code']} – {c['name']}  ·  {c['faculty']}" for c in classes[cls]]
     n = st.selectbox("Course name", range(len(labels)), format_func=lambda i: labels[i])
     c = classes[cls][n]
-    with st.form("ise_form", clear_on_submit=True):
-        name = st.text_input("Name of activity *")
-        marks = st.number_input("Total marks *", min_value=0.0, step=1.0)
-        cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_count + 1)])
-        bloom = st.multiselect("Bloom's level *", BLOOMS)
-        date = st.date_input("Planned date of activity *", dt.date.today())
-        ok = st.form_submit_button("➕ Add activity", type="primary")
     try:
         data = _read(store, ay, cls, n) or {"cls": cls, "idx": n, "code": c["code"], "course": c["name"],
                                             "faculty": c["faculty"], "activities": []}
-        acts = data["activities"]
-        if ok:
-            errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
-                                     ("Total marks must be more than 0.", marks <= 0),
-                                     ("Select at least one course outcome.", not cos),
-                                     ("Select at least one Bloom's level.", not bloom)] if bad]
-            for e in errs: st.error(e)
-            if not errs:
-                acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom,
-                             "date": date.isoformat(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
+    except Exception as e:
+        st.error(f"Could not access shared storage ({e})."); return
+    acts = data["activities"]
+    used_max = max([int(x[2:]) for a in acts for x in a["cos"]] or [0])
+    opts, stored = [4, 5], data.get("co_count", co_count)
+    co_n = st.radio("Number of course outcomes (COs) in this course", opts, horizontal=True,
+                    index=opts.index(stored) if stored in opts else 1, key=f"con|{cls}|{n}",
+                    disabled=used_max > 4, help="Saved when you add an activity. Locked at 5 once CO5 is used.")
+    with st.form("ise_form", clear_on_submit=True):
+        name = st.text_input("Name of activity *")
+        marks = st.number_input("Total marks *", min_value=0.0, step=1.0)
+        cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_n + 1)])
+        bloom = st.multiselect("Bloom's level *", BLOOMS)
+        date = st.date_input("Planned date of activity *", dt.date.today())
+        topics = st.text_area("Topics / instructions for students (optional, printed on the notice)")
+        ok = st.form_submit_button("➕ Add activity", type="primary")
+    if ok:
+        errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
+                                 ("Total marks must be more than 0.", marks <= 0),
+                                 ("Select at least one course outcome.", not cos),
+                                 ("Select at least one Bloom's level.", not bloom)] if bad]
+        for e in errs: st.error(e)
+        if not errs:
+            try:
+                acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom, "date": date.isoformat(),
+                             "topics": topics.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
+                data["co_count"] = co_n
                 _write(store, ay, cls, n, data)
                 st.success(f"Saved: {name.strip()}")
-        total = sum(a["marks"] for a in acts)
-        req = ISE_ACTIVITIES.get(cls)
-        st.subheader(f"Planned activities – {c['code']}")
-        m = st.columns(2)
-        m[0].metric("Activities planned", f"{len(acts)}" + (f" / {req} required" if req else ""))
-        m[1].metric("Total ISE marks planned", f"{total:g}" + (f" / {target:g}" if target else ""))
-        if req and len(acts) < req:
-            st.info(f"{req - len(acts)} more activity(ies) to be added for {cls}.")
-        if req and len(acts) > req:
-            st.warning(f"{cls} needs {req} activities, but {len(acts)} are entered. Please delete the extra one(s).")
-        if target and total > target:
-            st.warning(f"Total marks ({total:g}) exceed the ISE total of {target:g}.")
-        if not acts:
-            st.info("No activities added yet for this course."); return
-        h = st.columns([3, 1, 2, 3, 2, 1])
-        for col, t in zip(h, ["Activity", "Marks", "COs", "Bloom's level", "Planned date", ""]):
-            col.caption(t)
-        for i, a in enumerate(acts):
-            cols = st.columns([3, 1, 2, 3, 2, 1])
-            cols[0].write(a["name"]); cols[1].write(f"{a['marks']:g}")
-            cols[2].write(", ".join(a["cos"])); cols[3].write(", ".join(a["bloom"]))
-            cols[4].write(dt.date.fromisoformat(a["date"]).strftime("%d/%m/%Y"))
-            if cols[5].button("🗑", key=f"del|{cls}|{n}|{i}", help="Delete this activity"):
+            except Exception as e:
+                acts.pop(); st.error(f"Could not save ({e}).")
+    total = sum(a["marks"] for a in acts)
+    req = ISE_ACTIVITIES.get(cls)
+    st.subheader(f"Planned activities – {c['code']}")
+    m = st.columns(2)
+    m[0].metric("Activities planned", f"{len(acts)}" + (f" / {req} required" if req else ""))
+    m[1].metric("Total ISE marks planned", f"{total:g}" + (f" / {target:g}" if target else ""))
+    if req and len(acts) < req:
+        st.info(f"{req - len(acts)} more activity(ies) to be added for {cls}.")
+    if req and len(acts) > req:
+        st.warning(f"{cls} needs {req} activities, but {len(acts)} are entered. Please delete the extra one(s).")
+    if target and total > target:
+        st.warning(f"Total marks ({total:g}) exceed the ISE total of {target:g}.")
+    if not acts:
+        st.info("No activities added yet for this course."); return
+    widths = [3, 1, 2, 3, 2, 1]
+    for col, t in zip(st.columns(widths), ["Activity", "Marks", "COs", "Bloom's level", "Planned date", ""]):
+        col.caption(t)
+    for i, a in enumerate(acts):
+        cols = st.columns(widths)
+        cols[0].write(a["name"]); cols[1].write(f"{a['marks']:g}")
+        cols[2].write(", ".join(a["cos"])); cols[3].write(", ".join(a["bloom"]))
+        cols[4].write(dt.date.fromisoformat(a["date"]).strftime("%d/%m/%Y"))
+        if cols[5].button("🗑", key=f"del|{cls}|{n}|{i}", help="Delete this activity"):
+            try:
                 acts.pop(i); _write(store, ay, cls, n, data); st.rerun()
-    except Exception as e:
-        st.error(f"Could not access shared storage ({e}).")
+            except Exception as e:
+                st.error(f"Could not delete ({e}).")
+    st.subheader("📄 Notice and rubric sheet")
+    st.caption("Download the student notice and the rubric / evaluation sheet for each activity.")
+    for i, a in enumerate(acts):
+        cols = st.columns([4, 2, 2]); cols[0].write(a["name"])
+        cols[1].download_button("📢 Notice (PDF)", make_notice(meta, cls, c, a), f"ISE_Notice_{c['code']}_{i + 1}.pdf",
+                                "application/pdf", key=f"nt|{cls}|{n}|{i}", on_click="ignore")
+        cols[2].download_button("📋 Rubric sheet (PDF)", make_rubric(meta, cls, c, a), f"ISE_Rubric_{c['code']}_{i + 1}.pdf",
+                                "application/pdf", key=f"rb|{cls}|{n}|{i}", on_click="ignore")
 
 
 # ------------------------------------------------------------------ auditor page
@@ -96,7 +119,8 @@ def summarise(datas, classes, co_count, target):
         for n, c in enumerate(cs):
             acts = by.get((cls, n), {}).get("activities", [])
             used = sorted({co for a in acts for co in a["cos"]}, key=lambda x: int(x[2:]))
-            gaps = [f"CO{i}" for i in range(1, co_count + 1) if f"CO{i}" not in used]
+            co_n = by.get((cls, n), {}).get("co_count", co_count)
+            gaps = [f"CO{i}" for i in range(1, co_n + 1) if f"CO{i}" not in used]
             total = sum(a["marks"] for a in acts)
             req = ISE_ACTIVITIES.get(cls)
             if not acts:
@@ -109,13 +133,13 @@ def summarise(datas, classes, co_count, target):
                 if target and abs(total - target) > 1e-9: issues.append(f"Total {total:g} ≠ {target:g}")
                 flag = "⚠ " + "; ".join(issues) if issues else "✅ OK"
             rows.append({"Class": cls, "Code": c["code"], "Course": c["name"], "Faculty": c["faculty"],
-                         "Required": req, "Activities": len(acts), "Total marks": total, "COs mapped": ", ".join(used),
+                         "COs in course": co_n, "Required": req, "Activities": len(acts), "Total marks": total, "COs mapped": ", ".join(used),
                          "Bloom levels": ", ".join(sorted({b for a in acts for b in a["bloom"]})),
                          "Audit flag": flag})
     return pd.DataFrame(rows)
 
 
-def audit_page(store, ay, classes, co_count=6, target=None):
+def audit_page(store, ay, classes, co_count=5, target=None):
     st.header("🔍 ISE audit")
     if store is None:
         st.error("Shared storage is not configured, so ISE entries cannot be loaded."); return
@@ -139,7 +163,8 @@ def audit_page(store, ay, classes, co_count=6, target=None):
     g1, g2 = st.columns(2)
     co = pd.Series([x for d in datas for a in d["activities"] for x in a["cos"]]).value_counts()
     g1.caption("Activities per course outcome")
-    g1.bar_chart(co.reindex([f"CO{i}" for i in range(1, co_count + 1)], fill_value=0))
+    top = max([d.get("co_count", co_count) for d in datas] + [co_count])
+    g1.bar_chart(co.reindex([f"CO{i}" for i in range(1, top + 1)], fill_value=0))
     bl = pd.Series([x for d in datas for a in d["activities"] for x in a["bloom"]]).value_counts()
     g2.caption("Activities per Bloom's level")
     g2.bar_chart(bl.reindex(BLOOMS, fill_value=0))
