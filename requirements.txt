@@ -1,5 +1,6 @@
-streamlit>=1.36
+streamlit>=1.43
 pandas
 openpyxl
 reportlab
+python-docx
 matplotlib
