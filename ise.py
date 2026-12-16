@@ -2,11 +2,12 @@
 import io, json, datetime as dt
 import pandas as pd
 import streamlit as st
-from docs import make_notice, make_rubric
+from docs import make_notice, make_rubric, make_rubric_xlsx
 
 BLOOMS = ["L1 Remember", "L2 Understand", "L3 Apply", "L4 Analyze", "L5 Evaluate", "L6 Create"]
 # Number of ISE activities required per class (edit here if the rule changes)
 ISE_ACTIVITIES = {"SY": 2, "TY": 3, "B.Tech": 3}
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -47,18 +48,44 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
         st.error(f"Could not access shared storage ({e})."); return
     acts = data["activities"]
     used_max = max([int(x[2:]) for a in acts for x in a["cos"]] or [0])
-    opts, stored = [4, 5], data.get("co_count", co_count)
+    opts = [k for k in (4, 5, 6) if k >= used_max]
+    stored = data.get("co_count", co_count)
     co_n = st.radio("Number of course outcomes (COs) in this course", opts, horizontal=True,
-                    index=opts.index(stored) if stored in opts else 1, key=f"con|{cls}|{n}",
-                    disabled=used_max > 4, help="Saved when you add an activity. Locked at 5 once CO5 is used.")
-    with st.form("ise_form", clear_on_submit=True):
-        name = st.text_input("Name of activity *")
-        marks = st.number_input("Total marks *", min_value=0.0, step=1.0)
-        cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_n + 1)])
-        bloom = st.multiselect("Bloom's level *", BLOOMS)
-        date = st.date_input("Planned date of activity *", dt.date.today())
-        topics = st.text_area("Topics / instructions for students (optional, printed on the notice)")
-        ok = st.form_submit_button("➕ Add activity", type="primary")
+                    index=opts.index(stored) if stored in opts else 0, key=f"con|{cls}|{n}",
+                    help="Cannot be lowered below the highest CO already used in an activity.")
+    # ---- step 1: write the course outcomes
+    st.subheader("1. Course outcomes")
+    with st.form(f"co_form|{cls}|{n}"):
+        texts = [st.text_input(f"CO{i} *", value=data.get("co_text", {}).get(f"CO{i}", ""),
+                               key=f"cot|{cls}|{n}|{i}|{co_n}") for i in range(1, co_n + 1)]
+        co_saved = st.form_submit_button("💾 Save course outcomes")
+    if co_saved:
+        if not all(t.strip() for t in texts):
+            st.error("Write the statement of every course outcome.")
+        else:
+            try:
+                data["co_count"] = co_n
+                data["co_text"] = {f"CO{i}": t.strip() for i, t in enumerate(texts, 1)}
+                _write(store, ay, cls, n, data); st.success("Course outcomes saved.")
+            except Exception as e:
+                st.error(f"Could not save ({e}).")
+    co_text = data.get("co_text", {})
+    ready = data.get("co_count") == co_n and all(co_text.get(f"CO{i}") for i in range(1, co_n + 1))
+    # ---- step 2: add activities
+    st.subheader("2. Add an ISE activity")
+    ok = False
+    if not ready:
+        st.info("Write and save the course outcomes above first. They are used in the notice and the rubric.")
+    else:
+        with st.form("ise_form", clear_on_submit=True):
+            name = st.text_input("Name of activity *")
+            marks = st.number_input("Total marks *", min_value=0.0, step=1.0)
+            cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_n + 1)],
+                                 format_func=lambda k: f"{k} – {co_text[k][:70]}")
+            bloom = st.multiselect("Bloom's level *", BLOOMS)
+            date = st.date_input("Planned date of activity *", dt.date.today())
+            topics = st.text_area("Topics / instructions for students (optional, printed on the notice)")
+            ok = st.form_submit_button("➕ Add activity", type="primary")
     if ok:
         errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
                                  ("Total marks must be more than 0.", marks <= 0),
@@ -69,14 +96,13 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
             try:
                 acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom, "date": date.isoformat(),
                              "topics": topics.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
-                data["co_count"] = co_n
                 _write(store, ay, cls, n, data)
                 st.success(f"Saved: {name.strip()}")
             except Exception as e:
                 acts.pop(); st.error(f"Could not save ({e}).")
     total = sum(a["marks"] for a in acts)
     req = ISE_ACTIVITIES.get(cls)
-    st.subheader(f"Planned activities – {c['code']}")
+    st.subheader(f"3. Planned activities – {c['code']}")
     m = st.columns(2)
     m[0].metric("Activities planned", f"{len(acts)}" + (f" / {req} required" if req else ""))
     m[1].metric("Total ISE marks planned", f"{total:g}" + (f" / {target:g}" if target else ""))
@@ -101,14 +127,16 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
                 acts.pop(i); _write(store, ay, cls, n, data); st.rerun()
             except Exception as e:
                 st.error(f"Could not delete ({e}).")
-    st.subheader("📄 Notice and rubric sheet")
-    st.caption("Download the student notice and the rubric / evaluation sheet for each activity.")
+    st.subheader("4. Notice and rubric sheet (black and white)")
+    st.caption("Notice as a Word file; rubric sheet as PDF and Excel.")
     for i, a in enumerate(acts):
-        cols = st.columns([4, 2, 2]); cols[0].write(a["name"])
-        cols[1].download_button("📢 Notice (PDF)", make_notice(meta, cls, c, a), f"ISE_Notice_{c['code']}_{i + 1}.pdf",
-                                "application/pdf", key=f"nt|{cls}|{n}|{i}", on_click="ignore")
-        cols[2].download_button("📋 Rubric sheet (PDF)", make_rubric(meta, cls, c, a), f"ISE_Rubric_{c['code']}_{i + 1}.pdf",
+        cols = st.columns([3, 2, 2, 2]); cols[0].write(a["name"]); f = f"{c['code']}_{i + 1}"
+        cols[1].download_button("📢 Notice (Word)", make_notice(meta, cls, c, a, co_text), f"ISE_Notice_{f}.docx",
+                                DOCX, key=f"nt|{cls}|{n}|{i}", on_click="ignore")
+        cols[2].download_button("📋 Rubric (PDF)", make_rubric(meta, cls, c, a, co_text), f"ISE_Rubric_{f}.pdf",
                                 "application/pdf", key=f"rb|{cls}|{n}|{i}", on_click="ignore")
+        cols[3].download_button("📊 Rubric (Excel)", make_rubric_xlsx(meta, cls, c, a, co_text), f"ISE_Rubric_{f}.xlsx",
+                                XLSX, key=f"rx|{cls}|{n}|{i}", on_click="ignore")
 
 
 # ------------------------------------------------------------------ auditor page
@@ -127,6 +155,7 @@ def summarise(datas, classes, co_count, target):
                 flag = "❌ No ISE planned"
             else:
                 issues = []
+                if not by[(cls, n)].get("co_text"): issues.append("CO statements not entered")
                 if req and len(acts) < req: issues.append(f"Only {len(acts)} of {req} activities")
                 if req and len(acts) > req: issues.append(f"{len(acts)} activities (required {req})")
                 if gaps: issues.append("COs not mapped: " + ", ".join(gaps))
