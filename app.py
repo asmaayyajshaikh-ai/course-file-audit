@@ -185,7 +185,7 @@ def consolidated():
 
 
 role = user["role"] if user else "all"
-CO_COUNT = int(CFG.get("CO_COUNT", 6))
+CO_COUNT = int(CFG.get("CO_COUNT", 5))      # default when a course has not set its own
 ISE_TARGET = float(CFG["ISE_TOTAL_MARKS"]) if CFG.get("ISE_TOTAL_MARKS") else None
 menu = (["ISE planning"] if role == "faculty" else
         ["New audit", "Consolidated report", "ISE audit"] + (["ISE planning"] if role == "all" else []))
@@ -193,7 +193,7 @@ page = st.sidebar.radio("Menu", menu)
 if role != "faculty" and st.sidebar.button("🔧 Test storage connection"):
     for line in diagnose(CFG): st.sidebar.write(line)
 if page == "ISE planning":
-    ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
+    ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET, META); st.stop()
 if page == "ISE audit":
     ise.audit_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
 if page == "Consolidated report":
