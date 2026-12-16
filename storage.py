@@ -75,8 +75,10 @@ def diagnose(cfg):
     try:
         get(f"https://api.github.com/repos/{repo}/branches/{branch}")
         out.append(f"✅ Branch '{branch}' exists")
-    except urllib.error.HTTPError:
-        return out + [f"❌ Branch '{branch}' not found. Add  GITHUB_DATA_BRANCH = \"{info.get('default_branch')}\"  to Secrets."]
+    except urllib.error.HTTPError as e:
+        return out + [f"❌ Branch '{branch}' not found (HTTP {e.code}). Most likely the data repo is EMPTY: open it on GitHub, "
+                      "click Add file -> Create new file, name it README.md, type any text and Commit. "
+                      f"If the repo is not empty, set GITHUB_DATA_BRANCH to its branch name (default is '{info.get('default_branch')}')."]
     try:
         GitHubStore(tok, repo, branch).save("_connection_check.txt", b"ok")
         out.append("✅ Write test passed - storage is working. (You may delete _connection_check.txt from the data repo.)")
