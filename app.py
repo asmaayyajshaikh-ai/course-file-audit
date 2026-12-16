@@ -3,6 +3,7 @@ import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
+import ise
 from storage import get_store
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
@@ -28,17 +29,22 @@ def hash_pw(pw):
     salt = str(CFG.get("PASSWORD_SALT", "change-me")).encode()
     return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000).hex()
 
+def pw_ok(rec, p):
+    if "password" in rec:                               # simple plain password (Secrets are private)
+        return hmac.compare_digest(str(rec["password"]), p)
+    return hmac.compare_digest(hash_pw(p), str(rec.get("password_hash", "")))
+
 USERS = CFG.get("users", {})
 user = None
 if USERS:
     if "user" not in st.session_state:
-        st.subheader("🔐 Auditor login")
+        st.subheader("🔐 Login")
         u = st.text_input("Username").strip().lower()
         p = st.text_input("Password", type="password")
         if st.button("Login", type="primary"):
             rec = USERS.get(u)
-            if rec and hmac.compare_digest(hash_pw(p), str(rec["password_hash"])):
-                st.session_state.user = {"name": rec.get("name", ""), "email": rec.get("email", ""), "login": u}
+            if rec and pw_ok(rec, p):
+                st.session_state.user = {"name": rec.get("name", ""), "email": rec.get("email", ""), "login": u, "role": rec.get("role", "auditor")}
                 st.rerun()
             st.error("Invalid username or password.")
         st.stop()
@@ -178,7 +184,17 @@ def consolidated():
                         ("⬇ Excel data", xlsx, stem + ".xlsx", XLSX)])
 
 
-if st.sidebar.radio("Menu", ["New audit", "Consolidated report"]) == "Consolidated report":
+role = user["role"] if user else "all"
+CO_COUNT = int(CFG.get("CO_COUNT", 6))
+ISE_TARGET = float(CFG["ISE_TOTAL_MARKS"]) if CFG.get("ISE_TOTAL_MARKS") else None
+menu = (["ISE planning"] if role == "faculty" else
+        ["New audit", "Consolidated report", "ISE audit"] + (["ISE planning"] if role == "all" else []))
+page = st.sidebar.radio("Menu", menu)
+if page == "ISE planning":
+    ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
+if page == "ISE audit":
+    ise.audit_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
+if page == "Consolidated report":
     consolidated(); st.stop()
 
 # ---------- 1. Auditor details ----------
