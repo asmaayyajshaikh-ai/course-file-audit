@@ -1,0 +1,154 @@
+"""ISE (In-Semester Evaluation): faculty planning page + auditor ISE audit page."""
+import io, json, datetime as dt
+import pandas as pd
+import streamlit as st
+
+BLOOMS = ["L1 Remember", "L2 Understand", "L3 Apply", "L4 Analyze", "L5 Evaluate", "L6 Create"]
+# Number of ISE activities required per class (edit here if the rule changes)
+ISE_ACTIVITIES = {"SY": 2, "TY": 3, "B.Tech": 3}
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _path(ay, cls, n):
+    return f"ISE/{ay}/{cls}_{n:02d}.json"           # one file per course (n = row in courses.json)
+
+
+def _read(store, ay, cls, n):
+    raw = store.read_optional(_path(ay, cls, n))
+    return json.loads(raw) if raw else None
+
+
+def _write(store, ay, cls, n, data):
+    store.save(_path(ay, cls, n), json.dumps(data, indent=1, ensure_ascii=False).encode("utf-8"))
+    load_all.clear()
+
+
+@st.cache_data(ttl=60, show_spinner="Loading ISE data…")
+def load_all(_store, ay):
+    return [json.loads(_store.read(p)) for p in _store.list(f"ISE/{ay}")]
+
+
+# ------------------------------------------------------------------ faculty page
+def planning_page(store, ay, classes, co_count=6, target=None):
+    st.header("📝 ISE planning")
+    if store is None:
+        st.error("Shared storage is not configured. Ask the administrator to add GITHUB_TOKEN and "
+                 "GITHUB_DATA_REPO in the app's Secrets."); return
+    cls = st.selectbox("Class", list(classes))
+    labels = [f"{c['code']} – {c['name']}  ·  {c['faculty']}" for c in classes[cls]]
+    n = st.selectbox("Course name", range(len(labels)), format_func=lambda i: labels[i])
+    c = classes[cls][n]
+    with st.form("ise_form", clear_on_submit=True):
+        name = st.text_input("Name of activity *")
+        marks = st.number_input("Total marks *", min_value=0.0, step=1.0)
+        cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_count + 1)])
+        bloom = st.multiselect("Bloom's level *", BLOOMS)
+        date = st.date_input("Planned date of activity *", dt.date.today())
+        ok = st.form_submit_button("➕ Add activity", type="primary")
+    try:
+        data = _read(store, ay, cls, n) or {"cls": cls, "idx": n, "code": c["code"], "course": c["name"],
+                                            "faculty": c["faculty"], "activities": []}
+        acts = data["activities"]
+        if ok:
+            errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
+                                     ("Total marks must be more than 0.", marks <= 0),
+                                     ("Select at least one course outcome.", not cos),
+                                     ("Select at least one Bloom's level.", not bloom)] if bad]
+            for e in errs: st.error(e)
+            if not errs:
+                acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom,
+                             "date": date.isoformat(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
+                _write(store, ay, cls, n, data)
+                st.success(f"Saved: {name.strip()}")
+        total = sum(a["marks"] for a in acts)
+        req = ISE_ACTIVITIES.get(cls)
+        st.subheader(f"Planned activities – {c['code']}")
+        m = st.columns(2)
+        m[0].metric("Activities planned", f"{len(acts)}" + (f" / {req} required" if req else ""))
+        m[1].metric("Total ISE marks planned", f"{total:g}" + (f" / {target:g}" if target else ""))
+        if req and len(acts) < req:
+            st.info(f"{req - len(acts)} more activity(ies) to be added for {cls}.")
+        if req and len(acts) > req:
+            st.warning(f"{cls} needs {req} activities, but {len(acts)} are entered. Please delete the extra one(s).")
+        if target and total > target:
+            st.warning(f"Total marks ({total:g}) exceed the ISE total of {target:g}.")
+        if not acts:
+            st.info("No activities added yet for this course."); return
+        h = st.columns([3, 1, 2, 3, 2, 1])
+        for col, t in zip(h, ["Activity", "Marks", "COs", "Bloom's level", "Planned date", ""]):
+            col.caption(t)
+        for i, a in enumerate(acts):
+            cols = st.columns([3, 1, 2, 3, 2, 1])
+            cols[0].write(a["name"]); cols[1].write(f"{a['marks']:g}")
+            cols[2].write(", ".join(a["cos"])); cols[3].write(", ".join(a["bloom"]))
+            cols[4].write(dt.date.fromisoformat(a["date"]).strftime("%d/%m/%Y"))
+            if cols[5].button("🗑", key=f"del|{cls}|{n}|{i}", help="Delete this activity"):
+                acts.pop(i); _write(store, ay, cls, n, data); st.rerun()
+    except Exception as e:
+        st.error(f"Could not access shared storage ({e}).")
+
+
+# ------------------------------------------------------------------ auditor page
+def summarise(datas, classes, co_count, target):
+    by = {(d["cls"], d["idx"]): d for d in datas}
+    rows = []
+    for cls, cs in classes.items():
+        for n, c in enumerate(cs):
+            acts = by.get((cls, n), {}).get("activities", [])
+            used = sorted({co for a in acts for co in a["cos"]}, key=lambda x: int(x[2:]))
+            gaps = [f"CO{i}" for i in range(1, co_count + 1) if f"CO{i}" not in used]
+            total = sum(a["marks"] for a in acts)
+            req = ISE_ACTIVITIES.get(cls)
+            if not acts:
+                flag = "❌ No ISE planned"
+            else:
+                issues = []
+                if req and len(acts) < req: issues.append(f"Only {len(acts)} of {req} activities")
+                if req and len(acts) > req: issues.append(f"{len(acts)} activities (required {req})")
+                if gaps: issues.append("COs not mapped: " + ", ".join(gaps))
+                if target and abs(total - target) > 1e-9: issues.append(f"Total {total:g} ≠ {target:g}")
+                flag = "⚠ " + "; ".join(issues) if issues else "✅ OK"
+            rows.append({"Class": cls, "Code": c["code"], "Course": c["name"], "Faculty": c["faculty"],
+                         "Required": req, "Activities": len(acts), "Total marks": total, "COs mapped": ", ".join(used),
+                         "Bloom levels": ", ".join(sorted({b for a in acts for b in a["bloom"]})),
+                         "Audit flag": flag})
+    return pd.DataFrame(rows)
+
+
+def audit_page(store, ay, classes, co_count=6, target=None):
+    st.header("🔍 ISE audit")
+    if store is None:
+        st.error("Shared storage is not configured, so ISE entries cannot be loaded."); return
+    if st.button("🔄 Refresh"): load_all.clear()
+    try: datas = load_all(store, ay)
+    except Exception as e: st.error(f"Could not read ISE data ({e})."); return
+    summ = summarise(datas, classes, co_count, target)
+    acts = pd.DataFrame([{"Class": d["cls"], "Code": d["code"], "Course": d["course"],
+                          "Faculty": d["faculty"], "Activity": a["name"], "Total marks": a["marks"],
+                          "COs": ", ".join(a["cos"]), "Bloom's level": ", ".join(a["bloom"]),
+                          "Planned date": a["date"]} for d in datas for a in d["activities"]])
+    no = int((summ["Activities"] == 0).sum()); issues = int(summ["Audit flag"].str.startswith("⚠").sum())
+    m = st.columns(4)
+    m[0].metric("Courses with ISE planned", f"{len(summ) - no} / {len(summ)}")
+    m[1].metric("No ISE planned", no); m[2].metric("Courses with issues", issues)
+    m[3].metric("Total activities", len(acts))
+    st.subheader("Course-wise ISE summary")
+    st.dataframe(summ, width="stretch", hide_index=True)
+    if acts.empty:
+        st.info("No ISE activities have been entered yet."); return
+    g1, g2 = st.columns(2)
+    co = pd.Series([x for d in datas for a in d["activities"] for x in a["cos"]]).value_counts()
+    g1.caption("Activities per course outcome")
+    g1.bar_chart(co.reindex([f"CO{i}" for i in range(1, co_count + 1)], fill_value=0))
+    bl = pd.Series([x for d in datas for a in d["activities"] for x in a["bloom"]]).value_counts()
+    g2.caption("Activities per Bloom's level")
+    g2.bar_chart(bl.reindex(BLOOMS, fill_value=0))
+    st.subheader("All planned activities")
+    pick = st.selectbox("Class", ["All"] + list(classes))
+    view = acts if pick == "All" else acts[acts["Class"] == pick]
+    st.dataframe(view.sort_values("Planned date"), width="stretch", hide_index=True)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        acts.to_excel(w, sheet_name="Activities", index=False)
+        summ.to_excel(w, sheet_name="Course Summary", index=False)
+    st.download_button("⬇ Download ISE audit (Excel)", buf.getvalue(), f"ISE_Audit_{ay}.xlsx", XLSX, on_click="ignore")
