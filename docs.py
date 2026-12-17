@@ -1,4 +1,5 @@
 """ISE notice (Word) and rubric sheet (PDF + Excel) for one planned activity. Black and white only."""
+VERSION = "2026-12-17-4"
 import io, re, datetime as dt
 from xml.sax.saxutils import escape as esc
 from reportlab.lib import colors
@@ -17,7 +18,7 @@ LEVELS = ["Excellent (5)", "Good (4)", "Satisfactory (3)", "Needs Improvement (2
 # Edit marks / wording here if the department changes the rubric.
 RUBRIC = [
     {"name": "Knowledge", "domain": "Cognitive domain", "marks": 10,
-     "desc": "Understanding of {kw} ({cos}) and the ability to apply it in the activity.",
+     "desc": "Understanding of {kw} ({cos}) and the ability to apply these concepts in the activity.",
      "levels": ["Thorough and accurate understanding of {kw}; applies the concepts correctly and confidently, even to new situations; answers every question with insight.",
                 "Sound understanding of {kw}; applies the concepts correctly with minor errors; answers most questions correctly.",
                 "Basic understanding of the key concepts of {kw}; application is only partly correct; answers some questions with prompting.",
@@ -262,7 +263,7 @@ def make_notice(meta, cls, course, act, co_text):
         for i, row in enumerate(rows):
             for j, txt in enumerate(row):
                 c = t.cell(i, j); c.width = Cm(widths[j]); c.text = ""
-                run = c.paragraphs[0].add_run(str(txt)); run.bold = bold_header and i == 0 
+                run = c.paragraphs[0].add_run(str(txt)); run.bold = bold_header and i == 0
         return t
 
     C = WD_ALIGN_PARAGRAPH.CENTER
