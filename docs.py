@@ -262,7 +262,7 @@ def make_notice(meta, cls, course, act, co_text):
         for i, row in enumerate(rows):
             for j, txt in enumerate(row):
                 c = t.cell(i, j); c.width = Cm(widths[j]); c.text = ""
-                run = c.paragraphs[0].add_run(str(txt)); run.bold = bold_header and i == 0
+                run = c.paragraphs[0].add_run(str(txt)); run.bold = bold_header and i == 0 
         return t
 
     C = WD_ALIGN_PARAGRAPH.CENTER
