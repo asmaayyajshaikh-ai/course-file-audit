@@ -7,7 +7,7 @@ import ise
 from storage import get_store, diagnose
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
-DATA = json.load(open(Path(__file__).parent /"courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent / "courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
@@ -195,7 +195,7 @@ if role != "faculty" and st.sidebar.button("🔧 Test storage connection"):
 if page == "ISE planning":
     ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET, META); st.stop()
 if page == "ISE audit":
-    ise.audit_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET); st.stop()
+    ise.audit_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET, (user or {}).get("name", ""), META); st.stop()
 if page == "Consolidated report":
     consolidated(); st.stop()
 
