@@ -2,7 +2,7 @@
 import io, json, html as _html, datetime as dt
 import pandas as pd
 import streamlit as st
-from docs import make_notice, make_rubric, make_rubric_xlsx
+from docs import make_notice, make_rubric, make_rubric_xlsx, co_terms, key_terms
 import ise_report
 from ise_report import DECISIONS
 
@@ -95,6 +95,10 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
             except Exception as e:
                 st.error(f"Could not save ({e}).")
     co_text = data.get("co_text", {})
+    if co_text:
+        with st.expander("Key terms the rubric will use from each CO"):
+            for k, t in co_text.items(): st.write(f"**{k}** → " + ("; ".join(co_terms(t)) or "(no key term found – rewrite the statement)"))
+            st.caption("If a term looks wrong, edit the CO statement above, or type your own key terms when adding an activity.")
     ready = data.get("co_count") == co_n and all(co_text.get(f"CO{i}") for i in range(1, co_n + 1))
     # ---- step 2: add activities
     st.subheader("2. Add an ISE activity")
@@ -163,7 +167,8 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
     st.subheader("4. Notice and rubric sheet (black and white)")
     st.caption("Notice as a Word file; rubric sheet as PDF and Excel.")
     for i, a in enumerate(acts):
-        cols = st.columns([3, 2, 2, 2]); cols[0].write(a["name"]); f = f"{c['code']}_{i + 1}"
+        cols = st.columns([3, 2, 2, 2]); cols[0].write(a["name"])
+        cols[0].caption("Rubric key terms: " + ("; ".join(key_terms(co_text, a["cos"], a.get("keywords", ""))) or "-")); f = f"{c['code']}_{i + 1}"
         cols[1].download_button("📢 Notice (Word)", make_notice(meta, cls, c, a, co_text), f"ISE_Notice_{f}.docx",
                                 DOCX, key=f"nt|{cls}|{n}|{i}", on_click="ignore")
         cols[2].download_button("📋 Rubric (PDF)", make_rubric(meta, cls, c, a, co_text), f"ISE_Rubric_{f}.pdf",
