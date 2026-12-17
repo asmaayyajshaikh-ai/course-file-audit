@@ -1,5 +1,5 @@
 """ISE (In-Semester Evaluation): faculty planning page + auditor ISE audit page."""
-import io, json, datetime as dt
+import io, json, html as _html, datetime as dt
 import pandas as pd
 import streamlit as st
 from docs import make_notice, make_rubric, make_rubric_xlsx
@@ -111,18 +111,20 @@ def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
                                  format_func=lambda k: f"{k} – {co_text[k][:70]}", key=f"ac|{v}")
             bloom = st.multiselect("Bloom's level *", BLOOMS, key=f"ab|{v}")
             date = st.date_input("Planned date of activity *", dt.date.today(), key=f"ad|{v}")
-            topics = st.text_area("Topics / instructions for students (optional, printed on the notice)", key=f"at|{v}")
+            topics = st.text_area("Topic / syllabus covered *  (shown on the ISE calendar and the notice)", key=f"at|{v}")
+            kw = st.text_input("Key terms for the rubric (optional – leave blank to take them from the COs)", key=f"ak|{v}")
             ok = st.form_submit_button("➕ Add activity", type="primary")
     if ok:
         errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
                                  ("Total marks must be more than 0.", marks <= 0),
                                  ("Select at least one course outcome.", not cos),
-                                 ("Select at least one Bloom's level.", not bloom)] if bad]
+                                 ("Select at least one Bloom's level.", not bloom),
+                                 ("Write the topic / syllabus covered.", not topics.strip())] if bad]
         for e in errs: st.error(e)
         if not errs:
             try:
                 acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom, "date": date.isoformat(),
-                             "topics": topics.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
+                             "topics": topics.strip(), "keywords": kw.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
                 _write(store, ay, cls, n, data)
                 saved = True
             except Exception as e:
@@ -205,6 +207,28 @@ def summarise(datas, classes, co_count, target, audits=None):
     return pd.DataFrame(rows)
 
 
+def _calendar_html(acts, year, month):
+    """Month calendar (Mon-Sun); dates with an ISE are shaded and list class, course, activity and topic."""
+    e = _html.escape
+    cell = "border:1px solid rgba(128,128,128,.55);vertical-align:top;padding:4px;height:96px;"
+    head = "".join(f"<th style='{cell}height:auto;text-align:center'>{d}</th>" for d in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+    body = ""
+    for week in ise_report.month_weeks(acts, year, month):
+        body += "<tr>"
+        for d, inm, items in week:
+            style = cell + ("opacity:.3;" if not inm else "background:rgba(128,128,128,.16);" if items else "")
+            inner = f"<div style='font-weight:700'>{d.day}</div>"
+            for a in items:
+                top = (a.get("Topic") or "").strip()
+                inner += ("<div style='margin-top:3px;padding:2px 4px;border:1px solid currentColor;border-radius:3px;font-size:11px;line-height:1.25'>"
+                          f"<b>{e(a['Class'])}</b> {e(a['Code'])}<br/>{e(a['Activity'])} ({a['Total marks']:g})"
+                          + (f"<br/><i>{e(top[:90])}</i>" if top else "") + "</div>")
+            body += f"<td style='{style}'>{inner}</td>"
+        body += "</tr>"
+    return (f"<div style='font-weight:700;margin:4px 0'>{dt.date(year, month, 1):%B %Y}</div>"
+            f"<table style='width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px'><tr>{head}</tr>{body}</table>")
+
+
 def audit_page(store, ay, classes, co_count=5, target=None, auditor="", meta=None):
     st.header("🔍 ISE audit")
     if store is None:
@@ -222,7 +246,7 @@ def audit_page(store, ay, classes, co_count=5, target=None, auditor="", meta=Non
     acts = pd.DataFrame([{"Class": d["cls"], "Code": d["code"], "Course": d["course"],
                           "Faculty": d["faculty"], "Activity": a["name"], "Total marks": a["marks"],
                           "COs": ", ".join(a["cos"]), "Bloom's level": ", ".join(a["bloom"]),
-                          "Planned date": a["date"]} for d in datas for a in d["activities"]])
+                          "Topic": a.get("topics", ""), "Planned date": a["date"]} for d in datas for a in d["activities"]])
     no = int((summ["Activities"] == 0).sum()); issues = int(summ["Audit flag"].str.startswith("⚠").sum())
     m = st.columns(4)
     m[0].metric("Courses with ISE planned", f"{len(summ) - no} / {len(summ)}")
@@ -279,6 +303,14 @@ def audit_page(store, ay, classes, co_count=5, target=None, auditor="", meta=Non
                        "application/pdf", on_click="ignore")
     c2.download_button("⬇ Report (Excel)", ise_report.make_xlsx(summ, acts), f"ISE_Calendar_Audit_Summary_{ay}.xlsx",
                        XLSX, on_click="ignore")
+    st.subheader("📅 ISE calendar")
+    months = sorted({a[:7] for a in acts["Planned date"]})
+    idx = next((i for i, mm in enumerate(months) if mm >= dt.date.today().strftime("%Y-%m")), 0)
+    k1, k2 = st.columns(2)
+    ym = k1.selectbox("Month", months, index=idx, key="cal_month",
+                      format_func=lambda x: dt.date.fromisoformat(x + "-01").strftime("%B %Y"))
+    kc = k2.selectbox("Class", ["All"] + list(classes), key="cal_cls")
+    st.html(_calendar_html(acts if kc == "All" else acts[acts["Class"] == kc], int(ym[:4]), int(ym[5:])))
     g1, g2 = st.columns(2)
     co = pd.Series([x for d in datas for a in d["activities"] for x in a["cos"]]).value_counts()
     top = max([d.get("co_count", co_count) for d in datas] + [co_count])
