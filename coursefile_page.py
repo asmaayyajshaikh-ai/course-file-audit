@@ -27,7 +27,7 @@ def _rows(df, key):
 def page(ay, classes):
     st.header("📚 Course file preparation")
     if not TEMPLATE.exists():
-        st.error("The course file template is missing (data/course_file_template.xlsx)."); return
+        st.error("The course file template is missing (course_file_template.xlsx)."); return
     cls = st.selectbox("Class", list(classes), key="cf_cls")
     labels = [f"{c['code']} – {c['name']}  ·  {c['faculty']}" for c in classes[cls]]
     n = st.selectbox("Course", range(len(labels)), format_func=lambda i: labels[i], key=f"cf_n|{cls}")
