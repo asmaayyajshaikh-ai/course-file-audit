@@ -1,4 +1,5 @@
 """Scoring, analysis, merging and report generation (PDF + Excel)."""
+VERSION = "2026-12-18-1"
 import io
 from xml.sax.saxutils import escape as esc
 import pandas as pd
