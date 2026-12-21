@@ -3,11 +3,11 @@ import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
-import ise
+import ise, docs, ise_report, report, storage, syllabus, coursefile, coursefile_page
 from storage import get_store, diagnose
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
-DATA = json.load(open(Path(__file__).parent /"courses.json", encoding="utf-8"))
+DATA = json.load(open(Path(__file__).parent / "data" / "courses.json", encoding="utf-8"))
 PARAMS, CLASSES = DATA["parameters"], DATA["classes"]
 try:
     CFG = dict(st.secrets)
@@ -21,6 +21,15 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
 st.title("📋 Course File Audit")
+APP_VERSION = "2026-12-18-1"
+_old = [n for n, m in [("ise.py", ise), ("docs.py", docs), ("ise_report.py", ise_report), ("storage.py", storage), ("report.py", report),
+                          ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page)]
+        if getattr(m, "VERSION", None) != APP_VERSION]
+if _old:
+    st.error("These app files on GitHub are OUT OF DATE: " + ", ".join(_old) +
+             ". Replace them with the latest versions from the zip, then reboot the app.")
+    st.stop()
+st.sidebar.caption(f"Version {APP_VERSION}")
 st.caption(f"{META['institute']} · Dept. of {META['dept']} · AY {META['ay']}")
 
 
@@ -187,11 +196,13 @@ def consolidated():
 role = user["role"] if user else "all"
 CO_COUNT = int(CFG.get("CO_COUNT", 5))      # default when a course has not set its own
 ISE_TARGET = float(CFG["ISE_TOTAL_MARKS"]) if CFG.get("ISE_TOTAL_MARKS") else None
-menu = (["ISE planning"] if role == "faculty" else
-        ["New audit", "Consolidated report", "ISE audit"] + (["ISE planning"] if role == "all" else []))
+menu = (["Course file", "ISE planning"] if role == "faculty" else
+        ["New audit", "Consolidated report", "ISE audit", "Course file"] + (["ISE planning"] if role == "all" else []))
 page = st.sidebar.radio("Menu", menu)
 if role != "faculty" and st.sidebar.button("🔧 Test storage connection"):
     for line in diagnose(CFG): st.sidebar.write(line)
+if page == "Course file":
+    coursefile_page.page(META["ay"], CLASSES); st.stop()
 if page == "ISE planning":
     ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET, META); st.stop()
 if page == "ISE audit":
