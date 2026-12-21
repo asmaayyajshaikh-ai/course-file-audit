@@ -1,5 +1,5 @@
 """ISE notice (Word) and rubric sheet (PDF + Excel) for one planned activity. Black and white only."""
-VERSION = "2026-12-17-4"
+VERSION = "2026-12-18-1"
 import io, re, datetime as dt
 from xml.sax.saxutils import escape as esc
 from reportlab.lib import colors
