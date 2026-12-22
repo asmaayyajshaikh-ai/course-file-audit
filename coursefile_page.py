@@ -7,7 +7,7 @@ import syllabus, coursefile
 from coursefile import COMPONENTS, PO_COLS
 
 VERSION = "2026-12-22-1"
-TEMPLATE = Path(__file__).parent / "data" / "course_file_template.xlsx"
+TEMPLATE = Path(__file__).parent / "course_file_template.xlsx"
 CLASS_LABEL = {"SY": "SY B Tech", "TY": "TY B Tech", "B.Tech": "Final Year B Tech"}
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 BL_OPTIONS = list(syllabus.BL_NAMES.values())
