@@ -6,13 +6,24 @@ import streamlit as st
 import syllabus, coursefile
 from coursefile import COMPONENTS, PO_COLS
 
-VERSION = "2026-12-18-1"
-TEMPLATE = Path(__file__).parent /"course_file_template.xlsx"
+VERSION = "2026-12-22-1"
+TEMPLATE = Path(__file__).parent / "data" / "course_file_template.xlsx"
 CLASS_LABEL = {"SY": "SY B Tech", "TY": "TY B Tech", "B.Tech": "Final Year B Tech"}
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 BL_OPTIONS = list(syllabus.BL_NAMES.values())
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-EVAL_MAP = {"ISE": "ISE", "MSE": "MSE", "ESE": "ESE", "TA": "TA-L", "CAS": "CAS", "CA": "CAS", "POE": "PESE"}
+EVAL_MAP = {"ISE": "ISE", "MSE": "MSE", "ESE": "ESE", "TA": "TA-L", "CAS": "CAS", "CA": "CAS", "POE": "PESE", "CIE": "ISE", "SEE": "ESE", "IA": "ISE", "TW": "CAS"}
+
+
+def comp_code(name):
+    """Map a component name from the syllabus (ISE, 'Mid Semester', 'Practical exam' ...) to a Teaching Portfolio component."""
+    n = name.upper().strip()
+    if "CIA" in n: return "TA-P" if "PRACT" in n else "CAS"
+    if n in EVAL_MAP: return EVAL_MAP[n]
+    for rx, code in ((r"IN[\s-]*SEM|INTERNAL", "ISE"), (r"MID", "MSE"), (r"END|FINAL|SEMESTER EXAM", "ESE"), (r"CONTINUOUS", "CAS"),
+                     (r"TEACHER", "TA-L"), (r"PRACTICAL|ORAL|VIVA", "PESE"), (r"TUTORIAL", "TUT")):
+        if re.search(rx, n): return code
+    return None
 
 
 def _ay_long(ay):
@@ -27,7 +38,7 @@ def _rows(df, key):
 def page(ay, classes):
     st.header("📚 Course file preparation")
     if not TEMPLATE.exists():
-        st.error("The course file template is missing (course_file_template.xlsx)."); return
+        st.error("The course file template is missing (data/course_file_template.xlsx)."); return
     cls = st.selectbox("Class", list(classes), key="cf_cls")
     labels = [f"{c['code']} – {c['name']}  ·  {c['faculty']}" for c in classes[cls]]
     n = st.selectbox("Course", range(len(labels)), format_func=lambda i: labels[i], key=f"cf_n|{cls}")
@@ -51,11 +62,14 @@ def review(P, text, classes, cls, n, ay, v):
                "Please check everything below, correct what is wrong, then generate the file.")
     if P["code"] and P["code"] != c["code"]:
         st.warning(f"The syllabus shows course code {P['code']} but you selected {c['code']}. Check that you uploaded the right syllabus.")
+    if P.get("self_study"): st.caption(f"Self study per week in the syllabus: {P['self_study']} hrs.  Credits: {P.get('credits') or '-'}")
     st.subheader("1. Course details")
     a, b, d = st.columns(3)
     ay_v = a.text_input("Academic year", _ay_long(ay), key=f"ay{v}")
-    sem = b.radio("Semester", ["Even", "Odd"], horizontal=True, key=f"sm{v}")
-    cl = d.selectbox("Class", list(CLASS_LABEL.values()), index=list(CLASS_LABEL).index(cls) if cls in CLASS_LABEL else 0, key=f"cl{v}")
+    sem = b.radio("Semester", ["Even", "Odd"], horizontal=True, index=1 if P.get("parity") == "Odd" else 0, key=f"sm{v}")
+    labels_cl = list(CLASS_LABEL.values())
+    guess = P.get("class_label") if P.get("class_label") in labels_cl else CLASS_LABEL.get(cls, labels_cl[0])
+    cl = d.selectbox("Class", labels_cl, index=labels_cl.index(guess), key=f"cl{v}")
     a, b, d = st.columns(3)
     div = a.text_input("Division", "A", key=f"dv{v}"); code = b.text_input("Course code", c["code"], key=f"cc{v}")
     name = d.text_input("Course name", c["name"], key=f"cn{v}")
@@ -67,10 +81,18 @@ def review(P, text, classes, cls, n, ay, v):
     Pr = d.number_input("Practical hrs/week (P)", 0, 10, int(P["P"] or 0), key=f"P{v}")
 
     st.subheader("2. Course outcomes")
-    if not P["cos"]: st.warning("No course outcomes were found in the syllabus. Type them in the table (use + to add a row).")
-    co_df = st.data_editor(pd.DataFrame([{"Course outcome statement": x["text"], "Bloom level": syllabus.BL_NAMES[x["bl"]]} for x in P["cos"]]
+    if P.get("teaching_text"): st.caption(f"Teaching scheme found in the syllabus: {P['teaching_text'].strip().replace(chr(10), '  |  ')[:220]}")
+    init = P["cos"]
+    if not init:
+        st.warning("No course outcomes were recognised in this syllabus. Paste them below (one per line) or type them in the table.")
+        paste = st.text_area("Paste the course outcomes here (CO1: ... or 1. ... , one per line)", key=f"pc{v}")
+        lines = [l for l in paste.splitlines() if l.strip()]
+        init = syllabus._parse_cos(lines, numbered=True) or [{"text": l.strip(), "bl": syllabus.bloom_level(l)} for l in lines]
+    with st.expander("What the app read from the syllabus file (use this to check it)"):
+        st.text(text[:9000] or "(nothing could be read from the file)")
+    co_df = st.data_editor(pd.DataFrame([{"Course outcome statement": x["text"], "Bloom level": syllabus.BL_NAMES[x["bl"]]} for x in init]
                                         or [{"Course outcome statement": "", "Bloom level": BL_OPTIONS[2]}]),
-                           num_rows="dynamic", width="stretch", hide_index=True, key=f"cos{v}",
+                           num_rows="dynamic", width="stretch", hide_index=True, key=f"cos{v}|{len(init)}",
                            column_config={"Bloom level": st.column_config.SelectboxColumn(options=BL_OPTIONS, required=True)})
     cos = [{"text": r["Course outcome statement"].strip(), "bl": BL_OPTIONS.index(r["Bloom level"]) + 1 if r["Bloom level"] in BL_OPTIONS else 3}
            for r in _rows(co_df, "Course outcome statement")]
@@ -93,13 +115,22 @@ def review(P, text, classes, cls, n, ay, v):
         return [{"name": r["Name"], "co": r["CO"]} for r in _rows(df, "Name")]
 
     practicals = table("4. Practicals / experiments", P["practicals"], "pr")
-    tutorials = table("5. Tutorials (leave empty if none)", P["tutorials"], "tu") if T > 0 or P["tutorials"] else []
+    tut_default = P["tutorials"] or ([{"name": f"Problem-solving tutorial on {u['title']}", "co": u["co"]} for u in units] if T > 0 else [])
+    tutorials = table("5. Tutorials (leave empty if none)", tut_default, "tu") if T > 0 or P["tutorials"] else []
     sl_default = P["self_learning"] or [{"name": f"Self-study and assignment on {u['title']}", "co": u["co"]} for u in units[:15]]
     selflearn = table("6. Self learning / term work activities", sl_default, "sl")
 
-    st.subheader("7. Evaluation, schedule and mapping")
-    default_comp = sorted({EVAL_MAP[e] for e in P["evaluation"] if e in EVAL_MAP}) or (["TA-L", "MSE", "ESE"] if L else []) + (["TA-P", "PESE"] if Pr else []) + (["TUT"] if T else [])
-    comps = st.multiselect("Assessment components", list(COMPONENTS), default=[x for x in default_comp if x in COMPONENTS], format_func=lambda k: COMPONENTS[k][0], key=f"cp{v}")
+    st.subheader("7. Evaluation scheme")
+    ev_df = st.data_editor(pd.DataFrame([{"Component": e["name"], "Marks": e["marks"]} for e in P["eval_components"]] or [{"Component": "", "Marks": 0}]),
+                           num_rows="dynamic", width="stretch", hide_index=True, key=f"ev{v}")
+    ev = [{"name": r["Component"].strip(), "marks": int(r["Marks"] or 0)} for r in _rows(ev_df, "Component")]
+    comps = list(dict.fromkeys(c for c in (comp_code(e["name"]) for e in ev) if c)) or \
+        ((["TA-L", "MSE", "ESE"] if L else []) + (["TA-P", "PESE"] if Pr else []) + (["TUT"] if T else []))
+    st.caption("Examples: ISE, MSE, ESE, CAS, TA, POE. These decide the assessment rows of the Teaching Portfolio.")
+    st.subheader("8. Text books and reference books")
+    tb = st.text_area("Text books (one per line)", "\n".join(P["textbooks"]), key=f"tb{v}", height=110)
+    rb = st.text_area("Reference books and web resources (one per line)", "\n".join(P["references"]), key=f"rb{v}", height=110)
+    st.subheader("9. Schedule and mapping")
     a, b = st.columns(2)
     start = a.date_input("Semester start date", dt.date.today(), key=f"sd{v}")
     ldays = b.multiselect("Lecture days", DAYS, default=DAYS[:max(1, int(L))], key=f"ld{v}")
@@ -132,7 +163,8 @@ def review(P, text, classes, cls, n, ay, v):
                     "coordinator": coord, "incharge": inch, "L": int(L), "T": int(T), "P": int(Pr), "cos": cos, "units": units, "practicals": practicals,
                     "tutorials": tutorials, "self_learning": selflearn, "components": comps, "start_date": start, "lecture_days": [DAYS.index(x) for x in ldays],
                     "tutorial_days": [DAYS.index(x) for x in tdays], "batches": int(batches), "batch_days": bdays, "holidays": hols, "copo": grid,
-                    "target_answers": ans, "curriculum_text": text}
+                    "target_answers": ans, "curriculum_text": text, "eval_components": ev, "teaching_text": P.get("teaching_text", ""), "objectives": P.get("objectives", []), "self_study": P.get("self_study"),
+                    "textbooks": [x.strip() for x in tb.splitlines() if x.strip()], "references": [x.strip() for x in rb.splitlines() if x.strip()]}
             with st.spinner("Filling the template…"):
                 try: out, warns = coursefile.build_course_file(TEMPLATE, info)
                 except Exception as e: st.error(f"Could not build the file ({e})."); return
