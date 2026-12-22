@@ -21,7 +21,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
 st.title("📋 Course File Audit")
-APP_VERSION = "2026-12-18-1"
+APP_VERSION = "2026-12-22-1"
 _old = [n for n, m in [("ise.py", ise), ("docs.py", docs), ("ise_report.py", ise_report), ("storage.py", storage), ("report.py", report),
                           ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page)]
         if getattr(m, "VERSION", None) != APP_VERSION]
