@@ -19,5 +19,5 @@ for ws in wb.worksheets:
             courses.append({"code": code, "name": title.strip(),
                             "faculty": " ".join(str(r[2] or "").split())})
     out["classes"][ws.title] = courses
-json.dump(out, open("data/courses.json", "w"), indent=1, ensure_ascii=False)
+json.dump(out, open("courses.json", "w"), indent=1, ensure_ascii=False)
 print({k: len(v) for k, v in out["classes"].items()}, len(out["parameters"]), "parameters")
