@@ -6,7 +6,7 @@ from openpyxl.utils import get_column_letter as COL
 from syllabus import BL_NAMES, split_topics, group_topics, default_co_map
 import docs
 
-VERSION = "2026-12-18-1"
+VERSION = "2026-12-22-1"
 ROMANS = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII"}
 PO_COLS = [f"PO{i}" for i in range(1, 12)] + ["PSO1", "PSO2"]
 COMPONENTS = {"ISE": ("In-Semester Evaluation (ISE)", "Formative"), "TA-L": ("Teacher Assessment (Lecture)", "Formative"),
@@ -290,13 +290,45 @@ def clean_other_sheets(wb, info):
 def add_curriculum(wb, info):
     idx = wb.sheetnames.index(next(n for n in wb.sheetnames if n.strip() == "7. PO Statements")) + 1
     ws = wb.create_sheet("5 Course Curriculum", idx)
-    ws.column_dimensions["A"].width = 14; ws.column_dimensions["B"].width = 120
-    ws["A1"] = "Course Curriculum (syllabus as submitted)"; ws["A1"].font = Font(bold=True, size=13)
-    ws["A2"] = "Course:"; ws["B2"] = f"{info['course_code']} - {info['course_name']}   |   Class: {info['class']}   |   AY: {info['ay']}"
-    ws["A3"] = "Scheme:"; ws["B3"] = f"Lecture {info['L']} | Tutorial {info['T']} | Practical {info['P']}"
-    for a in ("A2", "A3"): ws[a].font = Font(bold=True)
-    for i, line in enumerate([l for l in info.get("curriculum_text", "").splitlines() if l.strip()], 5):
-        ws.cell(i, 2).value = line.strip(); ws.cell(i, 2).alignment = Alignment(wrap_text=True, vertical="top")
+    for col, w in zip("ABCDE", (14, 70, 16, 16, 16)): ws.column_dimensions[col].width = w
+    wrap = Alignment(wrap_text=True, vertical="top"); row = [1]
+
+    def put(vals, bold=False, size=None):
+        for j, v in enumerate(vals, 1):
+            cell = ws.cell(row[0], j, v); cell.alignment = wrap
+            if bold or size: cell.font = Font(bold=bold, size=size or 11)
+        row[0] += 1
+
+    def head(t): row[0] += 1; put([t], True, 12)
+    put(["Course Curriculum"], True, 14)
+    put(["Course", f"{info['course_code']} - {info['course_name']}"]); put(["Class / AY", f"{info['class']}  |  {info['ay']}"])
+    head("Teaching scheme")
+    put(["Scheme", f"Lecture {info['L']} hrs/week | Tutorial {info['T']} hrs/week | Practical {info['P']} hrs/week | "
+                   + (f"Self study {info['self_study']} hrs/week | " if info.get("self_study") else "")
+                   + f"Credits {info['L'] + info['T'] + info['P'] / 2:g}"])
+    if info.get("teaching_text", "").strip(): put(["As in syllabus", info["teaching_text"].strip().replace("\n", "  |  ")])
+    if info.get("eval_components"):
+        head("Evaluation scheme"); put(["Sr", "Component", "Marks"], True)
+        for i, e in enumerate(info["eval_components"], 1): put([i, e["name"], e["marks"]])
+        put(["", "Total", sum(e["marks"] for e in info["eval_components"])], True)
+    if info.get("objectives"):
+        head("Course objectives")
+        for i, o in enumerate(info["objectives"], 1): put([i, o])
+    head("Course outcomes"); put(["CO", "Statement", "Bloom level"], True)
+    for i, c in enumerate(info["cos"], 1): put([f"CO{i}", c["text"], BL_NAMES.get(c["bl"], "")])
+    if info["units"]:
+        head("Units"); put(["Unit", "Title and topics", "Hours", "CO"], True)
+        for u in info["units"]: put([u["no"], f"{u['title']}: {u['content']}" if u.get("content") and u["content"] != u["title"] else u["title"], u.get("hours") or "", u.get("co", "")])
+    for title, key in (("Practicals", "practicals"), ("Tutorials", "tutorials")):
+        if info[key]:
+            head(title); put(["No", "Name", "CO"], True)
+            for i, x in enumerate(info[key], 1): put([i, x["name"], x.get("co", "")])
+    for title, key in (("Text books", "textbooks"), ("Reference books and web resources", "references")):
+        if info.get(key):
+            head(title)
+            for i, x in enumerate(info[key], 1): put([i, x])
+    head("Syllabus text as submitted")
+    for line in [l for l in info.get("curriculum_text", "").splitlines() if l.strip()]: put(["", line.strip()])
 
 
 # ------------------------------------------------------------------ entry point
