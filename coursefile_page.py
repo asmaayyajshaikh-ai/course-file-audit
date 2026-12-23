@@ -4,9 +4,9 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from openpyxl import load_workbook
-import syllabus, coursefile, copo
+import syllabus, coursefile, copo, ise_plan
 
-VERSION = "2026-12-23-1"
+VERSION = "2026-12-24-1"
 TEMPLATE = Path(__file__).parent / "course_file_template.xlsx"
 CLASS_LABELS = ["FY B Tech", "SY B Tech", "TY B Tech", "Final Year B Tech"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -29,8 +29,8 @@ def _structure():
     return copo.read_structure(load_workbook(TEMPLATE)["10 Comp-Indicator"])
 
 
-def page(ay):
-    st.header("📚 Course file preparation")
+def page(ay, store=None, meta=None):
+    st.header("📚 Course file and ISE planning")
     if not TEMPLATE.exists():
         st.error("The course file template is missing (data/course_file_template.xlsx)."); return
     up = st.file_uploader("Upload the syllabus copy (PDF, Word .docx or text file)", type=["pdf", "docx", "txt"], key="cf_up")
@@ -45,10 +45,10 @@ def page(ay):
         except Exception as e:
             st.error(f"Could not read this file ({e}). Try the Word or text version of the syllabus."); return
         st.session_state.update(cf_key=key, cf_parsed=parsed, cf_text=text, cf_ver=st.session_state.get("cf_ver", 0) + 1, cf_out=None)
-    review(st.session_state["cf_parsed"], st.session_state["cf_text"], ay, st.session_state["cf_ver"])
+    review(st.session_state["cf_parsed"], st.session_state["cf_text"], ay, st.session_state["cf_ver"], store, meta or {})
 
 
-def review(P, text, ay, v):
+def review(P, text, ay, v, store=None, meta=None):
     st.success(f"Syllabus read: {len(P['cos'])} course outcomes, {len(P['units'])} units, {len(P['practicals'])} practicals found. "
                "Please check everything below, correct what is wrong, then generate the file.")
     if P.get("self_study"): st.caption(f"Self study per week in the syllabus: {P['self_study']} hrs.  Credits: {P.get('credits') or '-'}")
@@ -150,7 +150,9 @@ def review(P, text, ay, v):
             if len(roll) > 75: st.warning("The result sheets have room for 75 students; the first 75 will be written.")
         else: st.warning("No students were found. Check that the file has a Name column.")
 
-    st.subheader("11. Schedule")
+    ise_acts = ise_plan.section(store, ay, cl, code, name, fac, int(Pr), cos, {**(meta or {}), "ay": ay_v})
+
+    st.subheader("12. Schedule")
     a, b = st.columns(2)
     start = a.date_input("Semester start date", dt.date.today(), key=f"sd{v}")
     ldays = b.multiselect("Lecture days", DAYS, default=DAYS[:max(1, int(L))], key=f"ld{v}")
@@ -170,7 +172,8 @@ def review(P, text, ay, v):
 
     if st.button("🛠 Generate course file", type="primary", key=f"go{v}"):
         errs = ([] if cos else ["Add at least one course outcome."]) + ([] if ldays else ["Select at least one lecture day."]) \
-            + ([] if code.strip() and name.strip() else ["Enter the course name and the course code."]) + ([] if fac.strip() else ["Enter the faculty name."])
+            + ([] if code.strip() and name.strip() else ["Enter the course name and the course code."]) + ([] if fac.strip() else ["Enter the faculty name."]) \
+            + ([] if len(ise_acts) >= ise_plan.MIN_ACTIVITIES else [f"Add at least {ise_plan.MIN_ACTIVITIES} ISE activities (section 11)."])
         for e in errs: st.error(e)
         if not errs:
             info = {"ay": ay_v, "semester": sem, "class": cl, "division": div, "course_name": name.strip(), "course_code": code.strip(),
@@ -180,7 +183,7 @@ def review(P, text, ay, v):
                     "batch_days": bdays, "holidays": hols, "pct": pct, "target_answers": ans, "curriculum_text": text, "eval_components": ev,
                     "teaching_text": P.get("teaching_text", ""), "objectives": P.get("objectives", []), "self_study": P.get("self_study"),
                     "textbooks": [x.strip() for x in tb.splitlines() if x.strip()], "references": [x.strip() for x in rb.splitlines() if x.strip()],
-                    "roll_call": roll}
+                    "roll_call": roll, "ise": ise_acts}
             with st.spinner("Filling the template…"):
                 try: out, warns = coursefile.build_course_file(TEMPLATE, info)
                 except Exception as e: st.error(f"Could not build the file ({e})."); return
