@@ -2,7 +2,7 @@
 Mirrors the template's own formulas (indicator % -> competency average -> PO average -> level 0-3). No Streamlit here."""
 import re, copy
 from openpyxl.utils import get_column_letter as CL, column_index_from_string as CI
-VERSION = "2026-12-23-1"
+VERSION = "2026-12-24-1"
 
 PO_KEYS = [f"PO{i}" for i in range(1, 12)] + ["PSO1", "PSO2"]
 BLOCKS = [("D", "E", "F", "G"), ("H", "I", "J", "K"), ("L", "M", "N", "O"), ("P", "Q", "R", "S"), ("T", "U", "V", "W"), ("X", "Y", "Z", "AA")]
