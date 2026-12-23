@@ -1,5 +1,5 @@
 """ISE notice (Word) and rubric sheet (PDF + Excel) for one planned activity. Black and white only."""
-VERSION = "2026-12-23-1"
+VERSION = "2026-12-24-1"
 import io, re, datetime as dt
 from xml.sax.saxutils import escape as esc
 from reportlab.lib import colors
@@ -20,7 +20,7 @@ RUBRIC = [
     {"name": "Knowledge", "domain": "Cognitive domain", "marks": 10,
      "desc": "Understanding of {kw} ({cos}) and the ability to apply these concepts in the activity.",
      "levels": ["Thorough and accurate understanding of {kw}; applies the concepts correctly and confidently, even to new situations; answers every question with insight.",
-                "Sound understanding of {kw}; applies the concepts correctly with minor errors; answers maost questions correctly.",
+                "Sound understanding of {kw}; applies the concepts correctly with minor errors; answers most questions correctly.",
                 "Basic understanding of the key concepts of {kw}; application is only partly correct; answers some questions with prompting.",
                 "Limited understanding of {kw}; frequent errors when applying the concepts; answers few questions correctly.",
                 "Little or no understanding of {kw}; unable to apply the concepts; cannot answer questions."]},
