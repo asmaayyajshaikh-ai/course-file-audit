@@ -7,7 +7,7 @@ from openpyxl.utils import get_column_letter as COL, column_index_from_string as
 from syllabus import BL_NAMES, split_topics, group_topics, default_co_map
 import docs, copo
 
-VERSION = "2026-12-23-1"
+VERSION = "2026-12-24-1"
 ROMANS = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII"}
 PO_COLS = copo.PO_KEYS
 EVAL_MAP = {"ISE": "ISE", "MSE": "MSE", "ESE": "ESE", "TA": "TA-L", "CAS": "CAS", "CA": "CAS", "POE": "PESE", "CIE": "ISE", "SEE": "ESE", "IA": "ISE", "TW": "CAS"}
@@ -414,6 +414,12 @@ def add_curriculum(wb, info):
         w.head(["Sr", "Component", None, "Marks"], merges=[(2, 3)])
         for i, e in enumerate(info["eval_components"], 1): w.row([i, e["name"], None, e["marks"]], merges=[(2, 3)], align="center")
         w.row(["", "Total", None, sum(e["marks"] for e in info["eval_components"])], merges=[(2, 3)], bold=True, align="center")
+    if info.get("ise"):
+        w.section("ISE activities planned")
+        w.head(["Sr", "Date", "Activity and topic", "Marks / COs"])
+        for i, a in enumerate(sorted(info["ise"], key=lambda x: x["date"]), 1):
+            body = a["name"] + (f"\nTopic: {a['topics']}" if a.get("topics") else "") + f"\nBloom's level: {', '.join(a['bloom'])}"
+            w.row([i, dt.date.fromisoformat(a["date"]).strftime("%d/%m/%Y"), body, f"{a['marks']:g}\n{', '.join(a['cos'])}"], align="center")
     if info.get("objectives"):
         w.section("Course objectives")
         for i, o in enumerate(info["objectives"], 1): w.row([i, o, None, None], merges=[(2, 4)])
