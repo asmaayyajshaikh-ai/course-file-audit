@@ -1,9 +1,8 @@
 """ISE (In-Semester Evaluation): faculty planning page + auditor ISE audit page."""
-VERSION = "2026-12-23-1"
-import io, json, html as _html, datetime as dt
+VERSION = "2026-12-24-1"
+import io, re, json, html as _html, datetime as dt
 import pandas as pd
 import streamlit as st
-from docs import make_notice, make_rubric, make_rubric_xlsx, co_terms, key_terms
 import ise_report
 from ise_report import DECISIONS
 
@@ -14,26 +13,12 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _path(ay, cls, n):
-    return f"ISE/{ay}/{cls}_{n:02d}.json"           # one file per course (n = row in courses.json)
+def slug(s):
+    return re.sub(r"[^A-Za-z0-9]+", "_", str(s)).strip("_")[:40]
 
 
-def _read(store, ay, cls, n):
-    fresh = st.session_state.get("fresh", {}).pop(_path(ay, cls, n), None)   # our own just-saved copy
-    if fresh is not None:
-        return fresh
-    raw = store.read_optional(_path(ay, cls, n))
-    return json.loads(raw) if raw else None
-
-
-def _write(store, ay, cls, n, data):
-    store.save(_path(ay, cls, n), json.dumps(data, indent=1, ensure_ascii=False).encode("utf-8"))
-    st.session_state.setdefault("fresh", {})[_path(ay, cls, n)] = json.loads(json.dumps(data))
-    load_all.clear()
-
-
-def _apath(ay, cls, n):
-    return f"ISE_AUDIT/{ay}/{cls}_{n:02d}.json"         # the auditor's decision for one course
+def _apath(ay, cls, code, faculty):
+    return f"ISE_AUDIT/{ay}/{cls}_{slug(code)}_{slug(faculty)}.json"     # the auditor's decision for one course
 
 
 @st.cache_data(ttl=60, show_spinner="Loading audit decisions…")
@@ -46,144 +31,40 @@ def load_all(_store, ay):
     return [json.loads(_store.read(p)) for p in _store.list(f"ISE/{ay}")]
 
 
-# ------------------------------------------------------------------ faculty page
-def planning_page(store, ay, classes, co_count=5, target=None, meta=None):
-    st.header("📝 ISE planning")
-    if store is None:
-        st.error("Shared storage is not configured. Ask the administrator to add GITHUB_TOKEN and "
-                 "GITHUB_DATA_REPO in the app's Secrets."); return
-    meta = meta or {}
-    flash = st.session_state.pop("flash", None)
-    if flash: st.success(flash)
-    cls = st.selectbox("Class", list(classes))
-    labels = [f"{c['code']} – {c['name']}  ·  {c['faculty']}" for c in classes[cls]]
-    n = st.selectbox("Course name", range(len(labels)), format_func=lambda i: labels[i])
-    c = classes[cls][n]
-    try:
-        data = _read(store, ay, cls, n) or {"cls": cls, "idx": n, "code": c["code"], "course": c["name"],
-                                            "faculty": c["faculty"], "activities": []}
-    except Exception as e:
-        st.error(f"Could not access shared storage ({e})."); return
-    try:
-        raw = store.read_optional(_apath(ay, cls, n))
-        if raw:
-            rec = json.loads(raw)
-            msg = f"🔍 **Audit decision: {rec['decision']}** – {rec.get('comment') or 'no comment'}  (by {rec['auditor']}, {rec['date']})"
-            (st.success if rec["decision"] == DECISIONS[0] else st.warning if rec["decision"] == DECISIONS[1] else st.error)(msg)
-    except Exception:
-        pass
-    acts = data["activities"]
-    used_max = max([int(x[2:]) for a in acts for x in a["cos"]] or [0])
-    opts = [k for k in (4, 5, 6) if k >= used_max]
-    stored = data.get("co_count", co_count)
-    co_n = st.radio("Number of course outcomes (COs) in this course", opts, horizontal=True,
-                    index=opts.index(stored) if stored in opts else 0, key=f"con|{cls}|{n}",
-                    help="Cannot be lowered below the highest CO already used in an activity.")
-    # ---- step 1: write the course outcomes
-    st.subheader("1. Course outcomes")
-    with st.form(f"co_form|{cls}|{n}"):
-        texts = [st.text_input(f"CO{i} *", value=data.get("co_text", {}).get(f"CO{i}", ""),
-                               key=f"cot|{cls}|{n}|{i}|{co_n}") for i in range(1, co_n + 1)]
-        co_saved = st.form_submit_button("💾 Save course outcomes")
-    if co_saved:
-        if not all(t.strip() for t in texts):
-            st.error("Write the statement of every course outcome.")
-        else:
-            try:
-                data["co_count"] = co_n
-                data["co_text"] = {f"CO{i}": t.strip() for i, t in enumerate(texts, 1)}
-                _write(store, ay, cls, n, data); st.success("Course outcomes saved.")
-            except Exception as e:
-                st.error(f"Could not save ({e}).")
-    co_text = data.get("co_text", {})
-    if co_text:
-        with st.expander("Key terms the rubric will use from each CO"):
-            for k, t in co_text.items(): st.write(f"**{k}** → " + ("; ".join(co_terms(t)) or "(no key term found – rewrite the statement)"))
-            st.caption("If a term looks wrong, edit the CO statement above, or type your own key terms when adding an activity.")
-    ready = data.get("co_count") == co_n and all(co_text.get(f"CO{i}") for i in range(1, co_n + 1))
-    # ---- step 2: add activities
-    st.subheader("2. Add an ISE activity")
-    ok = saved = False
-    if not ready:
-        st.info("Write and save the course outcomes above first. They are used in the notice and the rubric.")
-    else:
-        v = st.session_state.setdefault("ise_ver", 0)      # new number after a save -> fresh empty form
-        st.caption("Fill in all the fields, then click **Add activity**. (Pressing Enter inside a box also submits the form.)")
-        with st.form("ise_form"):
-            name = st.text_input("Name of activity *", key=f"an|{v}")
-            marks = st.number_input("Total marks *", min_value=0.0, step=1.0, key=f"am|{v}")
-            cos = st.multiselect("Course outcome(s) mapped *", [f"CO{i}" for i in range(1, co_n + 1)],
-                                 format_func=lambda k: f"{k} – {co_text[k][:70]}", key=f"ac|{v}")
-            bloom = st.multiselect("Bloom's level *", BLOOMS, key=f"ab|{v}")
-            date = st.date_input("Planned date of activity *", dt.date.today(), key=f"ad|{v}")
-            topics = st.text_area("Topic / syllabus covered *  (shown on the ISE calendar and the notice)", key=f"at|{v}")
-            kw = st.text_input("Key terms for the rubric (optional – leave blank to take them from the COs)", key=f"ak|{v}")
-            ok = st.form_submit_button("➕ Add activity", type="primary")
-    if ok:
-        errs = [m for m, bad in [("Enter the name of the activity.", not name.strip()),
-                                 ("Total marks must be more than 0.", marks <= 0),
-                                 ("Select at least one course outcome.", not cos),
-                                 ("Select at least one Bloom's level.", not bloom),
-                                 ("Write the topic / syllabus covered.", not topics.strip())] if bad]
-        for e in errs: st.error(e)
-        if not errs:
-            try:
-                acts.append({"name": name.strip(), "marks": marks, "cos": cos, "bloom": bloom, "date": date.isoformat(),
-                             "topics": topics.strip(), "keywords": kw.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")})
-                _write(store, ay, cls, n, data)
-                saved = True
-            except Exception as e:
-                acts.pop(); st.error(f"Could not save ({e}).")
-    if saved:                                               # clear the form only after a successful save
-        st.session_state["ise_ver"] += 1
-        st.session_state["flash"] = f"Saved: {name.strip()}"
-        st.rerun()
-    total = sum(a["marks"] for a in acts)
-    req = ISE_ACTIVITIES.get(cls)
-    st.subheader(f"3. Planned activities – {c['code']}")
-    m = st.columns(2)
-    m[0].metric("Activities planned", f"{len(acts)}" + (f" / {req} required" if req else ""))
-    m[1].metric("Total ISE marks planned", f"{total:g}" + (f" / {target:g}" if target else ""))
-    if req and len(acts) < req:
-        st.info(f"{req - len(acts)} more activity(ies) to be added for {cls}.")
-    if req and len(acts) > req:
-        st.warning(f"{cls} needs {req} activities, but {len(acts)} are entered. Please delete the extra one(s).")
-    if target and total > target:
-        st.warning(f"Total marks ({total:g}) exceed the ISE total of {target:g}.")
-    if not acts:
-        st.info("No activities added yet for this course."); return
-    widths = [3, 1, 2, 3, 2, 1]
-    for col, t in zip(st.columns(widths), ["Activity", "Marks", "COs", "Bloom's level", "Planned date", ""]):
-        col.caption(t)
-    for i, a in enumerate(acts):
-        cols = st.columns(widths)
-        cols[0].write(a["name"]); cols[1].write(f"{a['marks']:g}")
-        cols[2].write(", ".join(a["cos"])); cols[3].write(", ".join(a["bloom"]))
-        cols[4].write(dt.date.fromisoformat(a["date"]).strftime("%d/%m/%Y"))
-        if cols[5].button("🗑", key=f"del|{cls}|{n}|{i}", help="Delete this activity"):
-            try:
-                acts.pop(i); _write(store, ay, cls, n, data); st.rerun()
-            except Exception as e:
-                st.error(f"Could not delete ({e}).")
-    st.subheader("4. Notice and rubric sheet (black and white)")
-    st.caption("Notice as a Word file; rubric sheet as PDF and Excel.")
-    for i, a in enumerate(acts):
-        cols = st.columns([3, 2, 2, 2]); cols[0].write(a["name"])
-        cols[0].caption("Rubric key terms: " + ("; ".join(key_terms(co_text, a["cos"], a.get("keywords", ""))) or "-")); f = f"{c['code']}_{i + 1}"
-        cols[1].download_button("📢 Notice (Word)", make_notice(meta, cls, c, a, co_text), f"ISE_Notice_{f}.docx",
-                                DOCX, key=f"nt|{cls}|{n}|{i}", on_click="ignore")
-        cols[2].download_button("📋 Rubric (PDF)", make_rubric(meta, cls, c, a, co_text), f"ISE_Rubric_{f}.pdf",
-                                "application/pdf", key=f"rb|{cls}|{n}|{i}", on_click="ignore")
-        cols[3].download_button("📊 Rubric (Excel)", make_rubric_xlsx(meta, cls, c, a, co_text), f"ISE_Rubric_{f}.xlsx",
-                                XLSX, key=f"rx|{cls}|{n}|{i}", on_click="ignore")
+def _norm(s):
+    return re.sub(r"\W+", "", str(s).lower())
 
 
-# ------------------------------------------------------------------ auditor page
-def summarise(datas, classes, co_count, target, audits=None):
+def index_courses(datas, classes):
+    """The department course list plus any typed course that is not in it; returns (courses per class, {(class, n): saved data}).
+    A course is recognised by its code and faculty name, so a course typed by a faculty member joins the right row."""
+    allc = {cls: [dict(c) for c in cs] for cls, cs in classes.items()}
+    by = {}
+    for d in datas:
+        cs = allc.setdefault(d["cls"], [])
+        n = next((i for i, c in enumerate(cs) if c["code"] == d["code"] and _norm(c["faculty"]) == _norm(d["faculty"])), None)
+        if n is None:
+            n = next((i for i, c in enumerate(cs) if c["code"] == d["code"] and (d["cls"], i) not in by), None)
+        if n is None:
+            cs.append({"code": d["code"], "name": d["course"], "faculty": d["faculty"]}); n = len(cs) - 1
+        by[(d["cls"], n)] = d                                              # a later file for the same course replaces an older one
+    return allc, by
+
+
+def index_audits(recs, allc):
+    out = {}
+    for r in recs:
+        cs = allc.get(r["cls"], [])
+        n = next((i for i, c in enumerate(cs) if c["code"] == r["code"] and _norm(c["faculty"]) == _norm(r["faculty"])), None)
+        if n is None: n = next((i for i, c in enumerate(cs) if c["code"] == r["code"]), None)
+        if n is not None: out[(r["cls"], n)] = r
+    return out
+
+
+def summarise(allc, by, co_count, target, audits=None):
     audits = audits or {}
-    by = {(d["cls"], d["idx"]): d for d in datas}
     rows = []
-    for cls, cs in classes.items():
+    for cls, cs in allc.items():
         for n, c in enumerate(cs):
             acts = by.get((cls, n), {}).get("activities", [])
             used = sorted({co for a in acts for co in a["cos"]}, key=lambda x: int(x[2:]))
@@ -244,11 +125,11 @@ def audit_page(store, ay, classes, co_count=5, target=None, auditor="", meta=Non
     if flash: st.success(flash)
     if st.button("🔄 Refresh"): load_all.clear(); load_audits.clear()
     try:
-        datas = load_all(store, ay)
-        audits = {(a["cls"], a["idx"]): a for a in load_audits(store, ay)}
+        raw, recs = load_all(store, ay), load_audits(store, ay)
     except Exception as e: st.error(f"Could not read ISE data ({e})."); return
-    by = {(d["cls"], d["idx"]): d for d in datas}
-    summ = summarise(datas, classes, co_count, target, audits)
+    classes, by = index_courses(raw, classes)                      # typed courses that are not in the department list are added
+    datas = list(by.values()); audits = index_audits(recs, classes)
+    summ = summarise(classes, by, co_count, target, audits)
     acts = pd.DataFrame([{"Class": d["cls"], "Code": d["code"], "Course": d["course"],
                           "Faculty": d["faculty"], "Activity": a["name"], "Total marks": a["marks"],
                           "COs": ", ".join(a["cos"]), "Bloom's level": ", ".join(a["bloom"]),
@@ -292,7 +173,7 @@ def audit_page(store, ay, classes, co_count=5, target=None, auditor="", meta=Non
             elif decision != DECISIONS[0] and not comment.strip(): st.error("Write a comment for this decision.")
             else:
                 try:
-                    store.save(_apath(ay, cls, n), json.dumps({"cls": cls, "idx": n, "code": d["code"], "course": d["course"],
+                    store.save(_apath(ay, cls, d["code"], d["faculty"]), json.dumps({"cls": cls, "code": d["code"], "course": d["course"],
                                "faculty": d["faculty"], "decision": decision, "comment": comment.strip(), "auditor": who.strip(),
                                "date": dt.date.today().strftime("%d/%m/%Y")}, ensure_ascii=False, indent=1).encode("utf-8"))
                     load_audits.clear()
