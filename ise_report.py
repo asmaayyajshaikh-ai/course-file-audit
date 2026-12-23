@@ -1,5 +1,5 @@
 """One combined ISE report: calendar of all ISE activities + audit decisions (black and white). PDF and Excel."""
-VERSION = "2026-12-22-1"
+VERSION = "2026-12-23-1"
 import io, calendar, datetime as dt
 import pandas as pd
 from openpyxl.styles import Alignment
