@@ -1,14 +1,29 @@
 """Fill the department's course file template (Excel) from syllabus data. No Streamlit here."""
-import io, re, copy, datetime as dt
+import io, re, copy, math, datetime as dt
 from openpyxl import load_workbook
-from openpyxl.styles import Alignment, Font
-from openpyxl.utils import get_column_letter as COL
+from openpyxl.drawing.image import Image as XLImage
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter as COL, column_index_from_string as CI
 from syllabus import BL_NAMES, split_topics, group_topics, default_co_map
-import docs
+import docs, copo
 
-VERSION = "2026-12-22-1"
+VERSION = "2026-12-23-1"
 ROMANS = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII"}
-PO_COLS = [f"PO{i}" for i in range(1, 12)] + ["PSO1", "PSO2"]
+PO_COLS = copo.PO_KEYS
+EVAL_MAP = {"ISE": "ISE", "MSE": "MSE", "ESE": "ESE", "TA": "TA-L", "CAS": "CAS", "CA": "CAS", "POE": "PESE", "CIE": "ISE", "SEE": "ESE", "IA": "ISE", "TW": "CAS"}
+RESULT_SHEETS = {"16 TA Result Analysis (L)": ("TA-L", 12, 86, 11), "17 TA Result Analysis (P)": ("TA-P", 12, 86, 11), "17 Tutorial Result Analysis": ("TUT", 12, 86, 11),
+                 "18 MSE Result Analysis": ("MSE", 12, 86, 11), "19 ESE Result Analysis": ("ESE", 12, 86, 11), "20 CAS Result Analysis": ("CAS", 11, 86, None)}
+
+
+def comp_code(name):
+    """Map a component name from the syllabus (ISE, 'Mid Semester', 'CIA (Practical)' ...) to a template component."""
+    n = name.upper().strip()
+    if "CIA" in n: return "TA-P" if "PRACT" in n else "CAS"
+    if n in EVAL_MAP: return EVAL_MAP[n]
+    for rx, code in ((r"IN[\s-]*SEM|INTERNAL", "ISE"), (r"MID", "MSE"), (r"END|FINAL|SEMESTER EXAM", "ESE"), (r"CONTINUOUS", "CAS"),
+                     (r"TEACHER", "TA-L"), (r"PRACTICAL|ORAL|VIVA", "PESE"), (r"TUTORIAL", "TUT")):
+        if re.search(rx, n): return code
+    return None
 COMPONENTS = {"ISE": ("In-Semester Evaluation (ISE)", "Formative"), "TA-L": ("Teacher Assessment (Lecture)", "Formative"),
               "TA-P": ("Practical ISE / Teacher Assessment (Practical)", "Formative"), "TUT": ("Tutorial Assessment", "Formative"),
               "CAS": ("Continuous Assessment (CAS)", "Formative"), "MSE": ("Mid-Semester Examination (MSE)", "Summative"),
@@ -127,26 +142,16 @@ def fill_cos(wb, info):
         ws.cell(r, 3).value = co["text"]; ws.cell(r, 4).value = BL_NAMES.get(co["bl"], BL_NAMES[3])
 
 
-def copo_suggest(cos, has_practical):
-    rows = []
-    for c in cos:
-        L = c["bl"]
-        rows.append({"PO1": 3 if L <= 3 else 2, "PO2": 1 if L < 3 else 2 if L < 5 else 3, "PO3": "-" if L < 4 else 1 if L == 4 else 2 if L == 5 else 3,
-                     "PO4": "-" if L < 4 else 1, "PO5": 2 if has_practical else 1, "PO6": "-", "PO7": "-", "PO8": 1 if has_practical else "-",
-                     "PO9": 1, "PO10": "-", "PO11": 1, "PSO1": 2, "PSO2": 1})
-    return rows
-
-
 def fill_copo(wb, info):
-    ws = sheet(wb, "11 CO-PO Mapping"); n = len(info["cos"])
-    last = ensure_rows(ws, 9, 12, n, 14)
-    grid = info.get("copo") or []
+    """Competencies and performance indicators -> CO-PO mapping (the mapping sheet reads the levels from the indicator sheet)."""
+    ci = sheet(wb, "10 Comp-Indicator"); struct = copo.read_structure(ci); n = len(info["cos"])
+    pct = info.get("pct") or copo.draft(info["cos"], info["units"], info["practicals"], info["course_name"], struct, info["P"] > 0)
+    copo.write_sheet(ci, pct, struct)
+    ws = sheet(wb, "11 CO-PO Mapping"); last = ensure_rows(ws, 9, 12, n, 14)
     for i in range(n):
         ws.cell(9 + i, 1).value = i + 1
-        for j, po in enumerate(PO_COLS):
-            v = grid[i].get(po, "-") if i < len(grid) else "-"
-            ws.cell(9 + i, 2 + j).value = "-" if v in (0, "", None) else v
-    for j in range(len(PO_COLS)):
+        for j, po in enumerate(copo.PO_KEYS): ws.cell(9 + i, 2 + j).value = copo.copo_formula(i, po, struct)
+    for j in range(len(copo.PO_KEYS)):
         L = COL(2 + j); ws.cell(last, 2 + j).value = f'=IF(COUNT({L}9:{L}{last - 1})=0,"-",AVERAGEIF({L}9:{L}{last - 1},">=0"))'
 
 
@@ -201,7 +206,7 @@ def _plan_sheet(ws, items, info, dates, label):
     N = len(items); total_row = ensure_rows(ws, 9, 20, N, 10, [(3, 5)])
     for i, it in enumerate(items):
         r = 9 + i
-        ws.cell(r, 1).value = i + 1; ws.cell(r, 2).value = i + 1 if label != "T" else it.get("unit", "")
+        ws.cell(r, 1).value = i + 1; ws.cell(r, 2).value = i + 1 if label != "T" else (it.get("unit") or "")
         ws.cell(r, 3).value = it["name"]; ws.cell(r, 6).value = _co_codes(info, it.get("co", ""))
         if i < len(dates): put_date(ws.cell(r, 7), dates[i])
     ws.cell(total_row, 6).value = N
@@ -262,6 +267,191 @@ def fill_portfolio(wb, info, warns):
     if len(info["cos"]) > 5: warns.append("The Teaching Portfolio has columns for CO1-CO5 only; CO6 is not shown there.")
 
 
+# ------------------------------------------------------------------ students and result sheets
+def parse_roll_call(data: bytes, filename: str):
+    """Roll call list from Excel / CSV: [{roll, name, batch}]. Finds the columns by their headings (Roll No / URN, Name, Batch)."""
+    import pandas as pd
+    df = pd.read_csv(io.BytesIO(data), dtype=str, header=None) if filename.lower().endswith(".csv") else pd.read_excel(io.BytesIO(data), dtype=str, header=None)
+    df = df.dropna(how="all").fillna("")
+    hdr = next((i for i in range(min(8, len(df))) if any(re.search(r"name", str(x), re.I) for x in df.iloc[i])), None)
+    cols = [str(x).strip().lower() for x in df.iloc[hdr]] if hdr is not None else []
+    find = lambda rx: next((i for i, x in enumerate(cols) if re.search(rx, x)), None)
+    ni = find(r"name"); ri = find(r"urn|roll|prn|reg|enrol|seat|id\b"); bi = find(r"batch")
+    body = df.iloc[(hdr + 1) if hdr is not None else 0:]
+    if ni is None: ni, ri = (1, 0) if df.shape[1] > 1 else (0, None)
+    if ri is None: ri = next((i for i in range(df.shape[1]) if i != ni), None)
+    out = []
+    for _, r in body.iterrows():
+        name = str(r.iloc[ni]).strip()
+        if not name or re.fullmatch(r"\d+(\.0)?", name): continue
+        roll = str(r.iloc[ri]).strip() if ri is not None else ""
+        out.append({"roll": roll[:-2] if roll.endswith(".0") else roll, "name": name, "batch": str(r.iloc[bi]).strip() if bi is not None else ""})
+    return out
+
+
+def component_marks(info):
+    marks = {}
+    for e in info.get("eval_components", []):
+        code = comp_code(e["name"])
+        if code == "ISE": code = "TA-L"                       # in-semester evaluation = the TA sheets of the template
+        if code: marks[code] = marks.get(code, 0) + e["marks"]
+    return marks
+
+
+def fill_students(wb, info, warns):
+    rc = info.get("roll_call") or []; CAP = 75
+    if len(rc) > CAP: warns.append(f"The result sheets have room for {CAP} students; only the first {CAP} of {len(rc)} were written.")
+    n_cos = len(info["cos"]); marks = component_marks(info)
+    ws = sheet(wb, "16 TA Result Analysis (L)")
+    for i in range(CAP):                                    # the other result sheets read the names from this one
+        r = 12 + i; ok = i < len(rc)
+        ws.cell(r, 1).value = (i + 1) if (ok or not rc) else None
+        ws.cell(r, 2).value = rc[i]["roll"] if ok else None
+        ws.cell(r, 4).value = rc[i]["name"] if ok else None
+    if rc: ws["Z88"] = min(len(rc), CAP)
+    for name, (code, r1, r2, maxrow) in RESULT_SHEETS.items():
+        w = sheet(wb, name)
+        for r in range(r1, r2 + 1):                          # marks typed for the sample course
+            for col in range(27, 33):
+                if isinstance(w.cell(r, col).value, (int, float)): w.cell(r, col).value = None
+        if code in marks and maxrow:
+            total = marks[code]; per = round(total / n_cos, 2)
+            for k in range(6): w.cell(maxrow, 27 + k).value = per if k < n_cos else None
+            w["Z10"] = f"({total:g})"
+            z = w["Z87"].value
+            if isinstance(z, str) and z.upper().startswith("=COUNTIF"): w["Z87"] = f'=COUNTIF(Z12:Z86,">{total * 0.5:g}")'
+    pe = sheet(wb, "22 ESE Result Analysis (P)")
+    for r in range(16, 92):
+        if isinstance(pe.cell(r, 14).value, (int, float)): pe.cell(r, 14).value = None
+    if not rc: warns.append("No roll call list was uploaded, so the student columns of the result sheets are empty.")
+
+
+def fill_attainment(wb, info):
+    """Final CO attainment: which assessments exist, their marks and which COs they cover (taken from the evaluation scheme)."""
+    ws = sheet(wb, "24 Final CO Attainment (3)"); marks = component_marks(info); n = len(info["cos"])
+    for code, col, label in (("TA-L", "C", "TA"), ("MSE", "D", "MSE"), ("ESE", "E", "ESE")):
+        if code in marks:
+            ws[f"{col}16"] = f"{label} ({marks[code]:g})"; ws[f"{COL(CI(col) + 6)}16"] = f"{label} ({marks[code]:g})"
+    for k in range(6):                                     # theory assessments are assumed to cover every CO
+        for code, col in (("TA-L", "C"), ("MSE", "D"), ("ESE", "E"), ("CAS", "F"), ("TA-P", "G"), ("PESE", "H")):
+            ws[f"{col}{17 + k}"] = "Yes" if (k < n and code in marks) else "-"
+    for r, code in ((11, "CAS"), (12, "TA-P"), (13, "PESE")):
+        ws[f"L{r}"] = "Yes" if code in marks else "No"; ws[f"M{r}"] = marks.get(code, 0)
+        ws[f"N{r}"] = f"=IFERROR(M{r}/M14,0)"
+    for a, f in (("B21", "='8. CO Statements '!B18"), ("B22", "='8. CO Statements '!B19"), ("C26", "='8. CO Statements '!C14"),
+                 ("C30", "='8. CO Statements '!C18"), ("C31", "='8. CO Statements '!C19"), ("K31", "='12 CO Level and Targets'!L40")):
+        ws[a] = f                                          # links that were broken (#REF!) in the template
+    act = sheet(wb, "25 Action on CO attainment")
+    for k in range(6):
+        r = 8 + k
+        if type(act[f"B{r}"]).__name__ != "MergedCell": act[f"B{r}"] = f"='8. CO Statements '!C{14 + k}" if k < n else None
+        act[f"O{r}"] = f"='24 Final CO Attainment (3)'!M{26 + k}" if k < n else None
+
+
+# ------------------------------------------------------------------ new sheets in the template's own style
+THIN = Side(style="thin", color="000000"); BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+HFILL = PatternFill("solid", fgColor="D9E2F3")
+
+
+def header_sheet(wb, name, title, after):
+    """A new sheet that starts with the same college header, logos and course block as the CO Statements sheet."""
+    src = sheet(wb, "8. CO Statements")
+    ws = wb.copy_worksheet(src); ws.title = name
+    if not hasattr(wb, "_cf_imgs"):                       # read the logos once: openpyxl closes an image after the first read
+        wb._cf_imgs = [(img.ref.getvalue(), copy.copy(img.anchor), img.width, img.height) for img in src._images]
+    for raw, anchor, w, h in wb._cf_imgs:
+        im = XLImage(io.BytesIO(raw)); im.anchor = copy.copy(anchor); im.width, im.height = w, h; ws.add_image(im)
+    for m in [m for m in ws.merged_cells.ranges if m.min_row >= 13]: ws.unmerge_cells(str(m))
+    ws.delete_rows(13, ws.max_row)
+    for r in range(13, 40): ws.row_dimensions[r].height = None
+    ws["A4"] = title
+    pos = wb.sheetnames.index(next(n for n in wb.sheetnames if n.strip() == after.strip())) + 1
+    wb.move_sheet(ws, offset=pos - wb.sheetnames.index(ws.title))
+    return ws
+
+
+class Writer:
+    """Writes bordered table rows below the header, in the CO Statements sheet's columns (A 16, B 15, C 45, D 12)."""
+    W = [15.7, 15.3, 45.4, 12.4]
+
+    def __init__(self, ws, row=13):
+        self.ws, self.r = ws, row
+
+    def _lines(self, text, width):
+        return sum(max(1, math.ceil(len(p) / max(6, width * 0.85))) for p in str(text).split("\n"))
+
+    def row(self, vals, merges=(), bold=False, fill=None, align="left"):
+        ws, r = self.ws, self.r
+        spans = {a: b for a, b in merges}                       # {first col: last col} (1-based)
+        lines = 1
+        for i, v in enumerate(vals, 1):
+            end = spans.get(i, i)
+            if end > i: ws.merge_cells(start_row=r, start_column=i, end_row=r, end_column=end)
+            c = ws.cell(r, i, v); c.font = Font(name="Play", size=11 if not bold else 12, bold=bold)
+            c.alignment = Alignment(wrap_text=True, vertical="center" if bold else "top", horizontal="left" if (isinstance(v, str) and len(v) > 40 and not bold) else (align if i > 1 or bold else "center"))
+            if v not in (None, ""): lines = max(lines, self._lines(v, sum(self.W[i - 1:end])))
+        for i in range(1, 5):
+            cc = ws.cell(r, i); cc.border = BOX
+            if fill: cc.fill = fill
+        ws.row_dimensions[r].height = max(18, 15 * lines + 3); self.r += 1
+
+    def section(self, title):
+        self.r += 1; self.row([title, None, None, None], merges=[(1, 4)], bold=True, fill=HFILL)
+
+    def head(self, cols, merges=()):
+        self.row(cols, merges=merges, bold=True, fill=HFILL, align="center")
+
+
+def add_curriculum(wb, info):
+    ws = header_sheet(wb, "5 Course Curriculum", "Course Curriculum", "7. PO Statements")
+    w = Writer(ws)
+    w.section("Teaching scheme")
+    w.head(["Lecture (hrs/week)", "Tutorial (hrs/week)", "Practical (hrs/week)", "Credits"])
+    w.row([info["L"], info["T"], info["P"], f"{info['L'] + info['T'] + info['P'] / 2:g}"], align="center")
+    if info.get("self_study"): w.row(["Self study", None, f"{info['self_study']} hrs/week", None], merges=[(1, 2), (3, 4)])
+    if info.get("eval_components"):
+        w.section("Evaluation scheme")
+        w.head(["Sr", "Component", None, "Marks"], merges=[(2, 3)])
+        for i, e in enumerate(info["eval_components"], 1): w.row([i, e["name"], None, e["marks"]], merges=[(2, 3)], align="center")
+        w.row(["", "Total", None, sum(e["marks"] for e in info["eval_components"])], merges=[(2, 3)], bold=True, align="center")
+    if info.get("objectives"):
+        w.section("Course objectives")
+        for i, o in enumerate(info["objectives"], 1): w.row([i, o, None, None], merges=[(2, 4)])
+    w.section("Course outcomes")
+    w.head(["CO", "Code", "CO statement", "BL"])
+    for i, co in enumerate(info["cos"], 1): w.row([f"CO{i}", f"{info['course_code']}_{i}", co["text"], BL_NAMES.get(co["bl"], "")], align="center")
+    if info["units"]:
+        w.section("Units / modules")
+        w.head(["Unit", "Hours", "Title and topics", "CO"])
+        for u in info["units"]:
+            body = f"{u['title']}\n{u['content']}" if u.get("content") and u["content"] != u["title"] else u["title"]
+            w.row([u["no"], u.get("hours") or "", body, u.get("co", "")], align="center")
+    for title, key in (("Practicals", "practicals"), ("Tutorials", "tutorials")):
+        if info[key]:
+            w.section(title); w.head(["No", "Unit" if key == "tutorials" else "", "Title", "CO"])
+            for i, x in enumerate(info[key], 1): w.row([i, x.get("unit", "") if key == "tutorials" else "", x["name"], x.get("co", "")], align="center")
+    for title, key in (("Text books", "textbooks"), ("Reference books and web resources", "references")):
+        if info.get(key):
+            w.section(title)
+            for i, x in enumerate(info[key], 1): w.row([i, x, None, None], merges=[(2, 4)])
+    ws.page_setup.fitToWidth = 1; ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.page_setup.fitToHeight = 0
+
+
+def add_roll_call(wb, info):
+    rc = info.get("roll_call") or []
+    if not rc: return
+    ws = header_sheet(wb, "Roll Call List", "Roll Call List", "12 CO Level and Targets")
+    nb = int(info.get("batches") or 0) if info["P"] > 0 else 0
+    w = Writer(ws); w.r = 13
+    w.head(["Sr", "Roll / URN no", "Name of the student", "Batch" if nb else "Division"])
+    size = math.ceil(len(rc) / nb) if nb else 0
+    for i, s in enumerate(rc, 1):
+        batch = s.get("batch") or (f"B{min(nb, (i - 1) // size + 1)}" if nb else info["division"])
+        w.row([i, s["roll"], s["name"], batch], align="center")
+    w.row(["", "", f"Total students: {len(rc)}", ""], bold=True)
+    ws.page_setup.fitToWidth = 1; ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.page_setup.fitToHeight = 0
+
+
 def clean_other_sheets(wb, info):
     ws = sheet(wb, "ISE")                              # the template's rubric is for another course: keep the header only
     ws["A4"] = "Rubric for ISE Activity"
@@ -269,66 +459,23 @@ def clean_other_sheets(wb, info):
     ws["G5"] = f"Course: {info['course_name']}"; ws["C6"] = info["coordinator"]; ws["G6"] = f"Course Code:{info['course_code']}"
     for r in (7, 8):
         ws.cell(r, 3).value = None; ws.cell(r, 4).value = None
+    lv = sheet(wb, "12 CO Level and Targets")           # committee meeting references of the sample course
+    for a in ("J7", "J8"):
+        if isinstance(lv[a].value, str) and "/" in lv[a].value: lv[a].value = None
+    for a in ("G7", "G8"):
+        if isinstance(lv[a].value, str) and re.search(r"\d", lv[a].value): lv[a].value = "Date: "
     for r in range(12, 17):
         for c in range(2, 9):
             if type(ws.cell(r, c)).__name__ != "MergedCell": ws.cell(r, c).value = None
     ws["C12"] = "Prepare the activity-wise rubric from the ISE planning page of the portal (rubric sheet PDF / Excel) and attach it here."
     ws["A9"] = "Name of the Students:"
-    ci = sheet(wb, "10 Comp-Indicator")                # marks typed for the sample course: reset to zero
-    for r in range(5, ci.max_row + 1):
-        for col in "DEHILMPQ":
-            c = ci[f"{col}{r}"]
-            if isinstance(c.value, (int, float)): c.value = 0.0
-    ct = sheet(wb, "2 Content of Course File")        # tick what this tool prepared
-    done = {1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 16, 18} | ({19} if info["T"] > 0 and info["tutorials"] else set()) | ({20} if info["P"] > 0 and info["practicals"] else set())
+    ct = sheet(wb, "2 Content of Course File")        # tick what this tool prepared (Sl.No as listed on that sheet)
+    done = {1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 16, 18} | ({17} if info.get("roll_call") else set()) \
+        | ({19} if info["T"] > 0 and info["tutorials"] else set()) | ({20} if info["P"] > 0 and info["practicals"] else set())
     for r in range(7, 31):
         try: sl = int(float(ct.cell(r, 1).value))
         except (TypeError, ValueError): continue
         ct.cell(r, 9).value = "✔" if sl in done else None
-
-
-def add_curriculum(wb, info):
-    idx = wb.sheetnames.index(next(n for n in wb.sheetnames if n.strip() == "7. PO Statements")) + 1
-    ws = wb.create_sheet("5 Course Curriculum", idx)
-    for col, w in zip("ABCDE", (14, 70, 16, 16, 16)): ws.column_dimensions[col].width = w
-    wrap = Alignment(wrap_text=True, vertical="top"); row = [1]
-
-    def put(vals, bold=False, size=None):
-        for j, v in enumerate(vals, 1):
-            cell = ws.cell(row[0], j, v); cell.alignment = wrap
-            if bold or size: cell.font = Font(bold=bold, size=size or 11)
-        row[0] += 1
-
-    def head(t): row[0] += 1; put([t], True, 12)
-    put(["Course Curriculum"], True, 14)
-    put(["Course", f"{info['course_code']} - {info['course_name']}"]); put(["Class / AY", f"{info['class']}  |  {info['ay']}"])
-    head("Teaching scheme")
-    put(["Scheme", f"Lecture {info['L']} hrs/week | Tutorial {info['T']} hrs/week | Practical {info['P']} hrs/week | "
-                   + (f"Self study {info['self_study']} hrs/week | " if info.get("self_study") else "")
-                   + f"Credits {info['L'] + info['T'] + info['P'] / 2:g}"])
-    if info.get("teaching_text", "").strip(): put(["As in syllabus", info["teaching_text"].strip().replace("\n", "  |  ")])
-    if info.get("eval_components"):
-        head("Evaluation scheme"); put(["Sr", "Component", "Marks"], True)
-        for i, e in enumerate(info["eval_components"], 1): put([i, e["name"], e["marks"]])
-        put(["", "Total", sum(e["marks"] for e in info["eval_components"])], True)
-    if info.get("objectives"):
-        head("Course objectives")
-        for i, o in enumerate(info["objectives"], 1): put([i, o])
-    head("Course outcomes"); put(["CO", "Statement", "Bloom level"], True)
-    for i, c in enumerate(info["cos"], 1): put([f"CO{i}", c["text"], BL_NAMES.get(c["bl"], "")])
-    if info["units"]:
-        head("Units"); put(["Unit", "Title and topics", "Hours", "CO"], True)
-        for u in info["units"]: put([u["no"], f"{u['title']}: {u['content']}" if u.get("content") and u["content"] != u["title"] else u["title"], u.get("hours") or "", u.get("co", "")])
-    for title, key in (("Practicals", "practicals"), ("Tutorials", "tutorials")):
-        if info[key]:
-            head(title); put(["No", "Name", "CO"], True)
-            for i, x in enumerate(info[key], 1): put([i, x["name"], x.get("co", "")])
-    for title, key in (("Text books", "textbooks"), ("Reference books and web resources", "references")):
-        if info.get(key):
-            head(title)
-            for i, x in enumerate(info[key], 1): put([i, x])
-    head("Syllabus text as submitted")
-    for line in [l for l in info.get("curriculum_text", "").splitlines() if l.strip()]: put(["", line.strip()])
 
 
 # ------------------------------------------------------------------ entry point
@@ -337,12 +484,14 @@ def build_course_file(template_path, info):
     warns = []
     wb = load_workbook(template_path)
     info = {**{"incharge": info.get("coordinator", ""), "division": "A", "batches": 4, "batch_days": [], "tutorial_days": [], "holidays": set(),
-               "components": [], "units": [], "practicals": [], "tutorials": [], "self_learning": []}, **info}
+               "components": [], "units": [], "practicals": [], "tutorials": [], "self_learning": [], "roll_call": []}, **info}
     info["sem_roman"] = sem_roman(info["class"], info["semester"])
     info["program"] = str(sheet(wb, "6 PEO Statements")["B6"].value or "")
+    wb._cf_imgs = [(img.ref.getvalue(), copy.copy(img.anchor), img.width, img.height) for img in sheet(wb, "8. CO Statements")._images]
     global_replace(wb, info); fill_label(wb, info); fill_cos(wb, info); fill_copo(wb, info); fill_targets(wb, info)
     fill_lectures(wb, info, warns); fill_practicals_tutorials(wb, info, warns); fill_self_learning(wb, info, warns)
-    fill_portfolio(wb, info, warns); clean_other_sheets(wb, info); add_curriculum(wb, info)
+    fill_portfolio(wb, info, warns); fill_students(wb, info, warns); fill_attainment(wb, info); clean_other_sheets(wb, info)
+    add_curriculum(wb, info); add_roll_call(wb, info)
     wb.calculation.fullCalcOnLoad = True
     buf = io.BytesIO(); wb.save(buf)
     return buf.getvalue(), warns
