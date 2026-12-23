@@ -1,6 +1,6 @@
 """Shared storage for saved data: a PRIVATE GitHub repo (via the GitHub API).
 STORAGE="memory" in secrets is for testing only."""
-VERSION = "2026-12-23-1"
+VERSION = "2026-12-24-1"
 import base64, json, urllib.request, urllib.error, urllib.parse
 
 
