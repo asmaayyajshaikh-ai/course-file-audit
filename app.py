@@ -3,7 +3,7 @@ import json, re, smtplib, hashlib, hmac, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
-import ise, docs, ise_report, report, storage, syllabus, coursefile, coursefile_page
+import ise, docs, ise_report, report, storage, syllabus, coursefile, coursefile_page, copo
 from storage import get_store, diagnose
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
@@ -21,9 +21,9 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
 st.title("📋 Course File Audit")
-APP_VERSION = "2026-12-22-1"
+APP_VERSION = "2026-12-23-1"
 _old = [n for n, m in [("ise.py", ise), ("docs.py", docs), ("ise_report.py", ise_report), ("storage.py", storage), ("report.py", report),
-                          ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page)]
+                          ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page), ("copo.py", copo)]
         if getattr(m, "VERSION", None) != APP_VERSION]
 if _old:
     st.error("These app files on GitHub are OUT OF DATE: " + ", ".join(_old) +
@@ -202,7 +202,7 @@ page = st.sidebar.radio("Menu", menu)
 if role != "faculty" and st.sidebar.button("🔧 Test storage connection"):
     for line in diagnose(CFG): st.sidebar.write(line)
 if page == "Course file":
-    coursefile_page.page(META["ay"], CLASSES); st.stop()
+    coursefile_page.page(META["ay"]); st.stop()
 if page == "ISE planning":
     ise.planning_page(get_store(CFG), META["ay"], CLASSES, CO_COUNT, ISE_TARGET, META); st.stop()
 if page == "ISE audit":
