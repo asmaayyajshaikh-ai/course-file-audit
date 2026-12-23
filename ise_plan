@@ -1,0 +1,189 @@
+"""ISE activities inside the course file page: dropdown activities, compulsory minimum, one date per class."""
+import json, datetime as dt
+import streamlit as st
+from docs import make_notice, make_rubric, make_rubric_xlsx, key_terms
+import ise
+from ise import BLOOMS, DOCX, XLSX, ISE_ACTIVITIES, slug, _norm
+from ise_report import DECISIONS
+
+VERSION = "2026-12-24-1"
+MIN_ACTIVITIES = 2
+CLASS_KEY = {"FY B Tech": "FY", "SY B Tech": "SY", "TY B Tech": "TY", "Final Year B Tech": "B.Tech"}
+OTHER = "Other (type the name below)"
+THEORY = ["Unit test (written)", "Quiz (MCQ based)", "Surprise class test", "Open book test", "Assignment (problem solving)",
+          "Tutorial problem-solving sheet", "Seminar presentation", "Group discussion", "Case study analysis", "Term paper / review article",
+          "Literature survey report", "Flipped classroom presentation", "Peer teaching session", "Concept map / mind map",
+          "Problem-based learning activity", "Numerical problem-solving challenge", "Proof writing / derivation exercise",
+          "Mathematical modelling task", "Online course module with certificate (NPTEL / Coursera)", "Poster presentation",
+          "Viva-voce / oral examination", "Model or chart making", "Debate / role play", "Quiz competition (Kahoot / Quizizz)",
+          "Technical report writing"]
+PRACTICAL = ["Mini project demonstration", "Coding challenge", "Lab practical test", "Viva-voce on practicals", "Timed hands-on lab exam",
+             "Journal / lab manual evaluation", "Project proposal presentation", "Hackathon / build-a-thon", "Case study implementation",
+             "Peer code review", "Debugging challenge", "Tool or software demonstration", "Web / API application development task",
+             "Dataset analysis task", "Model building and evaluation task", "GitHub repository / version control assignment",
+             "Technical presentation with demo", "Open-ended lab problem solving", "Simulation exercise", "Online coding assessment",
+             "Project exhibition / poster", "Prototype development", "Experiment design and report", "Team project milestone review",
+             "Technical blog or video demonstration"]
+
+
+# ------------------------------------------------------------------ storage: one file per course + one "taken dates" file per class
+def _cpath(ay, cls, code, fac):
+    return f"ISE/{ay}/{cls}_{slug(code)}_{slug(fac)}.json"
+
+
+def _dpath(ay, cls):
+    return f"ISE_DATES/{ay}/{cls}.json"
+
+
+def fmt(iso):
+    return dt.date.fromisoformat(iso).strftime("%d/%m/%Y")
+
+
+def read_dates(store, ay, cls):
+    """{iso date: {code, faculty, activity}} for the class. Built from the saved activities the first time it is needed."""
+    raw = store.read_optional(_dpath(ay, cls))
+    if raw is not None: return json.loads(raw)
+    idx = {}
+    for p in store.list(f"ISE/{ay}"):
+        d = json.loads(store.read(p))
+        if d.get("cls") == cls:
+            for a in d["activities"]: idx[a["date"]] = {"code": d["code"], "faculty": d["faculty"], "activity": a["name"]}
+    return idx
+
+
+def _write_dates(store, ay, cls, idx):
+    store.save(_dpath(ay, cls), json.dumps(idx, indent=1, ensure_ascii=False).encode("utf-8"))
+
+
+def get_data(store, ay, cls, code, name, fac):
+    new = {"cls": cls, "code": code, "course": name, "faculty": fac, "activities": []}
+    if store is None:
+        return st.session_state.setdefault("cfi_local", {}).setdefault((ay, cls, code, fac), new)
+    p = _cpath(ay, cls, code, fac)
+    fresh = st.session_state.get("cf_fresh", {}).pop(p, None)           # our own just-saved copy (GitHub can lag a moment)
+    if fresh is not None: return fresh
+    raw = store.read_optional(p)
+    return json.loads(raw) if raw else new
+
+
+def _save(store, ay, data):
+    if store is None: return
+    p = _cpath(ay, data["cls"], data["code"], data["faculty"])
+    store.save(p, json.dumps(data, indent=1, ensure_ascii=False).encode("utf-8"))
+    st.session_state.setdefault("cf_fresh", {})[p] = json.loads(json.dumps(data))
+    ise.load_all.clear()
+
+
+def add_activity(store, ay, data, act):
+    """Add an activity. Returns an error text, or None when it was saved. A date can be used once per class."""
+    cls, d = data["cls"], act["date"]
+    if store is None:
+        if any(a["date"] == d for a in data["activities"]): return f"{fmt(d)} is already used by another activity of this course."
+        data["activities"].append(act); return None
+    idx = read_dates(store, ay, cls)
+    if d in idx:
+        o = idx[d]
+        return f"{fmt(d)} is already taken for {cls} by {o['code']} ({o['faculty']}): {o['activity']}. Choose another date."
+    data["activities"].append(act)
+    try:
+        _save(store, ay, data)
+        idx[d] = {"code": data["code"], "faculty": data["faculty"], "activity": act["name"]}
+        _write_dates(store, ay, cls, idx)
+    except Exception:
+        data["activities"].remove(act); raise
+    return None
+
+
+def delete_activity(store, ay, data, i):
+    a = data["activities"].pop(i)
+    if store is None: return
+    _save(store, ay, data)
+    idx = read_dates(store, ay, data["cls"]); o = idx.get(a["date"])
+    if o and o["code"] == data["code"] and _norm(o["faculty"]) == _norm(data["faculty"]):
+        idx.pop(a["date"]); _write_dates(store, ay, data["cls"], idx)
+
+
+# ------------------------------------------------------------------ the section shown on the course file page
+def section(store, ay, class_label, code, name, fac, practical_hours, cos, meta):
+    """Returns the saved ISE activities of this course. The course outcomes come from the course file page (no retyping)."""
+    st.subheader("11. ISE activities (at least 2 are compulsory)")
+    cls = CLASS_KEY.get(class_label, class_label)
+    if not (code.strip() and name.strip() and fac.strip() and cos):
+        st.info("Fill in the course name, code, faculty name (section 1) and the course outcomes (section 2) first."); return []
+    if store is None:
+        st.warning("Shared storage is not configured: activities are kept only in this session, and dates cannot be checked against other faculty.")
+    co_text = {f"CO{i + 1}": c["text"] for i, c in enumerate(cos)}
+    try: data = get_data(store, ay, cls, code.strip(), name.strip(), fac.strip())
+    except Exception as e:
+        st.error(f"Could not read the saved ISE activities ({e})."); return []
+    data["co_count"] = len(cos); data["co_text"] = co_text
+    flash = st.session_state.pop("cf_flash", None)
+    if flash: st.success(flash)
+    try:                                                              # what the auditor decided
+        for r in ise.load_audits(store, ay) if store else []:
+            if r["cls"] == cls and r["code"] == code.strip() and _norm(r["faculty"]) == _norm(fac):
+                msg = f"🔍 **Audit decision: {r['decision']}** – {r.get('comment') or 'no comment'}  (by {r['auditor']}, {r['date']})"
+                (st.success if r["decision"] == DECISIONS[0] else st.warning if r["decision"] == DECISIONS[1] else st.error)(msg)
+    except Exception: pass
+    acts = data["activities"]
+    need = ISE_ACTIVITIES.get(cls)
+    m = st.columns(3)
+    m[0].metric("Activities added", len(acts)); m[1].metric("Compulsory minimum", MIN_ACTIVITIES)
+    m[2].metric("Total ISE marks", f"{sum(a['marks'] for a in acts):g}")
+    if len(acts) < MIN_ACTIVITIES: st.warning(f"Add at least {MIN_ACTIVITIES - len(acts)} more activity(ies) before generating the course file.")
+    elif need and len(acts) < need: st.info(f"{cls} normally has {need} ISE activities (checked in the ISE audit). You can add more.")
+    if store is not None:
+        taken = read_dates(store, ay, cls)
+        with st.expander(f"Dates already taken for {cls} (no two ISE can share a date)"):
+            rows = sorted(taken.items())
+            st.write("\n".join(f"- **{fmt(d)}** – {o['code']} ({o['faculty']}): {o['activity']}" for d, o in rows) or "No dates taken yet.")
+
+    kind = st.radio("Type of course (decides the activity list)", ["Theory / Mathematics", "Practical oriented"], horizontal=True,
+                    index=1 if practical_hours > 0 else 0, key=f"cft|{code}")
+    options = (PRACTICAL if kind.startswith("Practical") else THEORY) + [OTHER]
+    v = st.session_state.setdefault("cfi_ver", 0)
+    with st.form("cfi_form"):
+        pick = st.selectbox("ISE activity *", options, key=f"cfa|{v}")
+        other = st.text_input("If you chose 'Other', type the activity name", key=f"cfo|{v}")
+        marks = st.number_input("Total marks *", min_value=0.0, step=1.0, key=f"cfm|{v}")
+        cosel = st.multiselect("Course outcome(s) mapped *", list(co_text), format_func=lambda k: f"{k} – {co_text[k][:70]}", key=f"cfc|{v}")
+        bloom = st.multiselect("Bloom's level *", BLOOMS, key=f"cfb|{v}")
+        date = st.date_input("Planned date of activity *", dt.date.today(), key=f"cfd|{v}")
+        topic = st.text_area("Topic / syllabus covered *  (shown on the ISE calendar and the notice)", key=f"cft2|{v}")
+        kw = st.text_input("Key terms for the rubric (optional – leave blank to take them from the COs)", key=f"cfk|{v}")
+        ok = st.form_submit_button("➕ Add activity", type="primary")
+    if ok:
+        title = other.strip() if pick == OTHER else pick
+        errs = [t for t, bad in [("Type the name of the activity.", not title), ("Total marks must be more than 0.", marks <= 0),
+                                 ("Select at least one course outcome.", not cosel), ("Select at least one Bloom's level.", not bloom),
+                                 ("Write the topic / syllabus covered.", not topic.strip())] if bad]
+        for e in errs: st.error(e)
+        if not errs:
+            act = {"name": title, "marks": marks, "cos": cosel, "bloom": bloom, "date": date.isoformat(), "topics": topic.strip(),
+                   "keywords": kw.strip(), "added": dt.datetime.now().strftime("%d/%m/%Y %H:%M")}
+            try: err = add_activity(store, ay, data, act)
+            except Exception as e: err = f"Could not save ({e})."
+            if err: st.error(err)
+            else:
+                st.session_state["cfi_ver"] = v + 1; st.session_state["cf_flash"] = f"Saved: {title} on {fmt(act['date'])}"; st.rerun()
+
+    if acts:
+        w = [3, 1, 2, 3, 2, 1]
+        for col, t in zip(st.columns(w), ["Activity", "Marks", "COs", "Bloom's level", "Planned date", ""]): col.caption(t)
+        for i, a in enumerate(acts):
+            cols = st.columns(w)
+            cols[0].write(a["name"]); cols[1].write(f"{a['marks']:g}"); cols[2].write(", ".join(a["cos"])); cols[3].write(", ".join(a["bloom"]))
+            cols[4].write(fmt(a["date"]))
+            if cols[5].button("🗑", key=f"cfdel|{i}|{a['date']}", help="Delete this activity (frees its date)"):
+                try: delete_activity(store, ay, data, i); st.rerun()
+                except Exception as e: st.error(f"Could not delete ({e}).")
+        st.markdown("**Notice and rubric sheet (black and white)**")
+        course = {"code": code.strip(), "name": name.strip(), "faculty": fac.strip()}
+        for i, a in enumerate(acts):
+            cols = st.columns([3, 2, 2, 2]); cols[0].write(a["name"])
+            cols[0].caption("Rubric key terms: " + ("; ".join(key_terms(co_text, a["cos"], a.get("keywords", ""))) or "-"))
+            f = f"{course['code']}_{i + 1}"
+            cols[1].download_button("📢 Notice (Word)", make_notice(meta, class_label, course, a, co_text), f"ISE_Notice_{f}.docx", DOCX, key=f"cfn|{i}", on_click="ignore")
+            cols[2].download_button("📋 Rubric (PDF)", make_rubric(meta, class_label, course, a, co_text), f"ISE_Rubric_{f}.pdf", "application/pdf", key=f"cfp|{i}", on_click="ignore")
+            cols[3].download_button("📊 Rubric (Excel)", make_rubric_xlsx(meta, class_label, course, a, co_text), f"ISE_Rubric_{f}.xlsx", XLSX, key=f"cfx|{i}", on_click="ignore")
+    return acts
