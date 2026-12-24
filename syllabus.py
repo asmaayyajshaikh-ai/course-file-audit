@@ -1,6 +1,6 @@
 """Read a syllabus (PDF / Word / text) and pull out what the course file needs. No Streamlit here."""
 import io, re
-VERSION = "2026-12-24-1"
+VERSION = "2026-12-24-2"
 
 BLOOM_VERBS = {1: "define list state name identify recall recognize label select",
                2: "explain describe summarize summarise discuss illustrate classify understand interpret compare outline",
