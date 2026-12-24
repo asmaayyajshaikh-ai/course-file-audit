@@ -7,7 +7,7 @@ from openpyxl.utils import get_column_letter as COL, column_index_from_string as
 from syllabus import BL_NAMES, split_topics, group_topics, default_co_map
 import docs, copo
 
-VERSION = "2026-12-24-1"
+VERSION = "2026-12-24-2"
 ROMANS = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII"}
 PO_COLS = copo.PO_KEYS
 EVAL_MAP = {"ISE": "ISE", "MSE": "MSE", "ESE": "ESE", "TA": "TA-L", "CAS": "CAS", "CA": "CAS", "POE": "PESE", "CIE": "ISE", "SEE": "ESE", "IA": "ISE", "TW": "CAS"}
