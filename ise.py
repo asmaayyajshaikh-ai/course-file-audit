@@ -1,5 +1,5 @@
 """ISE (In-Semester Evaluation): faculty planning page + auditor ISE audit page."""
-VERSION = "2026-12-24-1"
+VERSION = "2026-12-24-2"
 import io, re, json, html as _html, datetime as dt
 import pandas as pd
 import streamlit as st
