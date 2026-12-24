@@ -6,7 +6,7 @@ import ise
 from ise import BLOOMS, DOCX, XLSX, ISE_ACTIVITIES, slug, _norm
 from ise_report import DECISIONS
 
-VERSION = "2026-12-24-2"
+VERSION = "2026-12-24-2" 
 MIN_ACTIVITIES = 2
 CLASS_KEY = {"FY B Tech": "FY", "SY B Tech": "SY", "TY B Tech": "TY", "Final Year B Tech": "B.Tech"}
 OTHER = "Other (type the name below)"
