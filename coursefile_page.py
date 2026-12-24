@@ -6,7 +6,7 @@ import streamlit as st
 from openpyxl import load_workbook
 import syllabus, coursefile, copo, ise_plan
 
-VERSION = "2026-12-24-1"
+VERSION = "2026-12-24-2"
 TEMPLATE = Path(__file__).parent / "course_file_template.xlsx"
 CLASS_LABELS = ["FY B Tech", "SY B Tech", "TY B Tech", "Final Year B Tech"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -33,24 +33,28 @@ def page(ay, store=None, meta=None):
     st.header("📚 Course file and ISE planning")
     if not TEMPLATE.exists():
         st.error("The course file template is missing (data/course_file_template.xlsx)."); return
-    up = st.file_uploader("Upload the syllabus copy (PDF, Word .docx or text file)", type=["pdf", "docx", "txt"], key="cf_up")
+    up = st.file_uploader("Upload the syllabus copy to fill the details automatically (optional: PDF, Word .docx or text file)",
+                          type=["pdf", "docx", "txt"], key="cf_up")
     if up is None:
-        st.info("Upload the syllabus. The app reads the course outcomes, scheme, units, practicals and books, lets you check them, "
-                "and fills the department's course file template. You then type the course name, code and faculty name, and can also "
-                "upload the roll call list to prepare the result sheets."); return
-    data = up.getvalue(); key = hashlib.md5(data).hexdigest()
-    if st.session_state.get("cf_key") != key:
-        try:
-            text = syllabus.extract_text(data, up.name); parsed = syllabus.parse_syllabus(text)
-        except Exception as e:
-            st.error(f"Could not read this file ({e}). Try the Word or text version of the syllabus."); return
-        st.session_state.update(cf_key=key, cf_parsed=parsed, cf_text=text, cf_ver=st.session_state.get("cf_ver", 0) + 1, cf_out=None)
-    review(st.session_state["cf_parsed"], st.session_state["cf_text"], ay, st.session_state["cf_ver"], store, meta or {})
+        parsed, text, v = syllabus.parse_syllabus(""), "", 0
+        st.info("Type the course details and course outcomes below, or upload the syllabus above and they are filled in for you. "
+                "The ISE activities are in section 3 of this same page.")
+    else:
+        data = up.getvalue(); key = hashlib.md5(data).hexdigest()
+        if st.session_state.get("cf_key") != key:
+            try:
+                text = syllabus.extract_text(data, up.name); parsed = syllabus.parse_syllabus(text)
+            except Exception as e:
+                st.error(f"Could not read this file ({e}). Try the Word or text version of the syllabus."); return
+            st.session_state.update(cf_key=key, cf_parsed=parsed, cf_text=text, cf_ver=st.session_state.get("cf_ver", 0) + 1, cf_out=None)
+        parsed, text, v = st.session_state["cf_parsed"], st.session_state["cf_text"], st.session_state["cf_ver"]
+    review(parsed, text, ay, v, store, meta or {}, uploaded=up is not None)
 
 
-def review(P, text, ay, v, store=None, meta=None):
-    st.success(f"Syllabus read: {len(P['cos'])} course outcomes, {len(P['units'])} units, {len(P['practicals'])} practicals found. "
-               "Please check everything below, correct what is wrong, then generate the file.")
+def review(P, text, ay, v, store=None, meta=None, uploaded=True):
+    if uploaded:
+        st.success(f"Syllabus read: {len(P['cos'])} course outcomes, {len(P['units'])} units, {len(P['practicals'])} practicals found. "
+                   "Please check everything below, correct what is wrong, then generate the file.")
     if P.get("self_study"): st.caption(f"Self study per week in the syllabus: {P['self_study']} hrs.  Credits: {P.get('credits') or '-'}")
     st.subheader("1. Course details")
     a, b = st.columns(2)
@@ -73,7 +77,8 @@ def review(P, text, ay, v, store=None, meta=None):
     if P.get("teaching_text"): st.caption(f"Teaching scheme found in the syllabus: {P['teaching_text'].strip().replace(chr(10), '  |  ')[:220]}")
     init = P["cos"]
     if not init:
-        st.warning("No course outcomes were recognised in this syllabus. Paste them below (one per line) or type them in the table.")
+        (st.warning if uploaded else st.info)("No course outcomes were recognised in this syllabus. Paste them below (one per line) or type them in the table."
+                                              if uploaded else "Type the course outcomes in the table below (use + to add a row), or paste them here, one per line.")
         paste = st.text_area("Paste the course outcomes here (CO1: ... or 1. ... , one per line)", key=f"pc{v}")
         lines = [l for l in paste.splitlines() if l.strip()]
         init = syllabus._parse_cos(lines, numbered=True) or [{"text": l.strip(), "bl": syllabus.bloom_level(l)} for l in lines]
@@ -88,7 +93,9 @@ def review(P, text, ay, v, store=None, meta=None):
     nco = len(cos)
     if nco > 6: st.warning("The template supports up to 6 course outcomes; extra ones will not fit the attainment sheets.")
 
-    st.subheader("3. Units (lecture plan)")
+    ise_acts = ise_plan.section(store, ay, cl, code, name, fac, int(Pr), cos, {**(meta or {}), "ay": ay_v})
+
+    st.subheader("4. Units (lecture plan)")
     cmap = syllabus.default_co_map(len(P["units"]), nco)
     u_df = st.data_editor(pd.DataFrame([{"Unit": u["no"], "Title": u["title"], "Hours": u["hours"] or 0, "Topics": u["content"], "CO": u["co"] or cmap[i]}
                                         for i, u in enumerate(P["units"])] or [{"Unit": 1, "Title": "", "Hours": 0, "Topics": "", "CO": "CO1"}]),
@@ -105,24 +112,24 @@ def review(P, text, ay, v, store=None, meta=None):
                             hide_index=True, key=f"{key_name}{v}")
         return [{"name": r["Name"], "co": r["CO"], **({"unit": r["Unit"]} if unit_col else {})} for r in _rows(df, "Name")]
 
-    practicals = table("4. Practicals / experiments", P["practicals"], "pr")
+    practicals = table("5. Practicals / experiments", P["practicals"], "pr")
     tut_default = P["tutorials"] or ([{"name": f"Problem-solving tutorial on {u['title']}", "co": u["co"], "unit": u["no"]} for u in units] if T > 0 else [])
-    tutorials = table("5. Tutorials (leave empty if none)", tut_default, "tu", unit_col=True) if T > 0 or P["tutorials"] else []
+    tutorials = table("6. Tutorials (leave empty if none)", tut_default, "tu", unit_col=True) if T > 0 or P["tutorials"] else []
     sl_default = P["self_learning"] or [{"name": f"Self-study and assignment on {u['title']}", "co": u["co"]} for u in units[:15]]
-    selflearn = table("6. Self learning / term work activities", sl_default, "sl")
+    selflearn = table("7. Self learning / term work activities", sl_default, "sl")
 
-    st.subheader("7. Evaluation scheme")
+    st.subheader("8. Evaluation scheme")
     ev_df = st.data_editor(pd.DataFrame([{"Component": e["name"], "Marks": e["marks"]} for e in P["eval_components"]] or [{"Component": "", "Marks": 0}]),
                            num_rows="dynamic", width="stretch", hide_index=True, key=f"ev{v}")
     ev = [{"name": r["Component"].strip(), "marks": int(r["Marks"] or 0)} for r in _rows(ev_df, "Component")]
     comps = list(dict.fromkeys(c for c in (comp_code(e["name"]) for e in ev) if c)) or \
         ((["TA-L", "MSE", "ESE"] if L else []) + (["TA-P", "PESE"] if Pr else []) + (["TUT"] if T else []))
     st.caption("Examples: ISE, MSE, ESE, CAS, TA, CIA. The marks set the maximum marks of the result sheets; the components set the Teaching Portfolio rows.")
-    st.subheader("8. Text books and reference books")
+    st.subheader("9. Text books and reference books")
     tb = st.text_area("Text books (one per line)", "\n".join(P["textbooks"]), key=f"tb{v}", height=110)
     rb = st.text_area("Reference books and web resources (one per line)", "\n".join(P["references"]), key=f"rb{v}", height=110)
 
-    st.subheader("9. Competencies, indicators and CO–PO mapping")
+    st.subheader("10. Competencies, indicators and CO–PO mapping")
     struct = _structure()
     pct = copo.draft(cos, units, practicals, name, struct, Pr > 0) if cos else []
     lv = copo.levels(pct, struct) if cos else []
@@ -137,7 +144,7 @@ def review(P, text, ay, v, store=None, meta=None):
         want = [{p: (int(r[p]) if str(r[p]) in ("1", "2", "3") else 0) for p in copo.PO_KEYS} for r in cp_df.to_dict("records")]
         pct = copo.apply_overrides(pct, struct, want)
 
-    st.subheader("10. Roll call list (to prepare the result sheets)")
+    st.subheader("11. Roll call list (to prepare the result sheets)")
     ru = st.file_uploader("Upload the roll call list (Excel .xlsx or .csv with Roll/URN no and Name columns; a Batch column is optional)",
                           type=["xlsx", "csv"], key=f"rc{v}")
     roll = []
@@ -149,8 +156,6 @@ def review(P, text, ay, v, store=None, meta=None):
             st.dataframe(pd.DataFrame(roll).rename(columns={"roll": "Roll / URN", "name": "Name", "batch": "Batch"}).head(8), width="stretch", hide_index=True)
             if len(roll) > 75: st.warning("The result sheets have room for 75 students; the first 75 will be written.")
         else: st.warning("No students were found. Check that the file has a Name column.")
-
-    ise_acts = ise_plan.section(store, ay, cl, code, name, fac, int(Pr), cos, {**(meta or {}), "ay": ay_v})
 
     st.subheader("12. Schedule")
     a, b = st.columns(2)
@@ -173,7 +178,7 @@ def review(P, text, ay, v, store=None, meta=None):
     if st.button("🛠 Generate course file", type="primary", key=f"go{v}"):
         errs = ([] if cos else ["Add at least one course outcome."]) + ([] if ldays else ["Select at least one lecture day."]) \
             + ([] if code.strip() and name.strip() else ["Enter the course name and the course code."]) + ([] if fac.strip() else ["Enter the faculty name."]) \
-            + ([] if len(ise_acts) >= ise_plan.MIN_ACTIVITIES else [f"Add at least {ise_plan.MIN_ACTIVITIES} ISE activities (section 11)."])
+            + ([] if len(ise_acts) >= ise_plan.MIN_ACTIVITIES else [f"Add at least {ise_plan.MIN_ACTIVITIES} ISE activities (section 3)."])
         for e in errs: st.error(e)
         if not errs:
             info = {"ay": ay_v, "semester": sem, "class": cl, "division": div, "course_name": name.strip(), "course_code": code.strip(),
