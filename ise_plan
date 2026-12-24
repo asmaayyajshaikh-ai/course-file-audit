@@ -6,7 +6,7 @@ import ise
 from ise import BLOOMS, DOCX, XLSX, ISE_ACTIVITIES, slug, _norm
 from ise_report import DECISIONS
 
-VERSION = "2026-12-24-1"
+VERSION = "2026-12-24-2"
 MIN_ACTIVITIES = 2
 CLASS_KEY = {"FY B Tech": "FY", "SY B Tech": "SY", "TY B Tech": "TY", "Final Year B Tech": "B.Tech"}
 OTHER = "Other (type the name below)"
@@ -106,10 +106,10 @@ def delete_activity(store, ay, data, i):
 # ------------------------------------------------------------------ the section shown on the course file page
 def section(store, ay, class_label, code, name, fac, practical_hours, cos, meta):
     """Returns the saved ISE activities of this course. The course outcomes come from the course file page (no retyping)."""
-    st.subheader("11. ISE activities (at least 2 are compulsory)")
+    st.subheader("3. ISE activities (at least 2 are compulsory)")
     cls = CLASS_KEY.get(class_label, class_label)
     if not (code.strip() and name.strip() and fac.strip() and cos):
-        st.info("Fill in the course name, code, faculty name (section 1) and the course outcomes (section 2) first."); return []
+        st.info("Fill in the course name, code, faculty name (section 1) and the course outcomes (section 2) above first."); return []
     if store is None:
         st.warning("Shared storage is not configured: activities are kept only in this session, and dates cannot be checked against other faculty.")
     co_text = {f"CO{i + 1}": c["text"] for i, c in enumerate(cos)}
