@@ -1,9 +1,22 @@
 """Departmental Course File Audit – Streamlit app."""
-import json, re, smtplib, hashlib, hmac, datetime as dt
+import json, re, smtplib, hashlib, hmac, importlib, datetime as dt
 from email.message import EmailMessage
 from pathlib import Path
 import streamlit as st
-import ise, docs, ise_report, report, storage, syllabus, coursefile, coursefile_page, copo, ise_plan
+
+st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
+st.title("📋 Course File Audit")
+_REQUIRED = ["ise", "docs", "ise_report", "report", "storage", "syllabus", "coursefile", "coursefile_page", "copo"]
+_missing_files, _missing_pkgs = [], []
+for _n in _REQUIRED:                                   # name a missing file in plain words (Streamlit hides the real error text)
+    try: globals()[_n] = importlib.import_module(_n)
+    except ModuleNotFoundError as _e:
+        (_missing_files if (_e.name or "") in _REQUIRED else _missing_pkgs).append(_e.name or _n)
+if _missing_files or _missing_pkgs:
+    if _missing_files: st.error("These files are MISSING from your GitHub repository: " + ", ".join(f"{n}.py" for n in sorted(set(_missing_files))) +
+                                ". Upload them next to app.py (the main folder, not inside another folder), then reboot the app.")
+    if _missing_pkgs: st.error("These Python packages are missing: " + ", ".join(sorted(set(_missing_pkgs))) + ". Replace requirements.txt with the latest version, then reboot the app.")
+    st.stop()
 from storage import get_store, diagnose
 from report import (build_df, analyse, make_pdf, make_xlsx, grade, merge_submissions, PENDING)
 
@@ -19,11 +32,9 @@ META = {"institute": CFG.get("INSTITUTE", "Annasaheb Dange College of Engineerin
 EMAIL_RE = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-st.set_page_config(page_title="Course File Audit", page_icon="✅", layout="wide")
-st.title("📋 Course File Audit")
-APP_VERSION = "2026-12-24-2"
+APP_VERSION = "2026-12-24-3"
 _old = [n for n, m in [("ise.py", ise), ("docs.py", docs), ("ise_report.py", ise_report), ("storage.py", storage), ("report.py", report),
-                          ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page), ("copo.py", copo), ("ise_plan.py", ise_plan)]
+                          ("syllabus.py", syllabus), ("coursefile.py", coursefile), ("coursefile_page.py", coursefile_page), ("copo.py", copo)]
         if getattr(m, "VERSION", None) != APP_VERSION]
 if _old:
     st.error("These app files on GitHub are OUT OF DATE: " + ", ".join(_old) +
